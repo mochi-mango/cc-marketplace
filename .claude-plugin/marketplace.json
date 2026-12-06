@@ -1,0 +1,16 @@
+{
+  "name": "cc-marketplace",
+  "owner": {
+    "name": "local"
+  },
+  "metadata": {
+    "description": "Local plugins for Claude Code"
+  },
+  "plugins": [
+    {
+      "name": "cc-hub",
+      "source": "./plugins/cc-hub",
+      "description": "Status line and git row in one: model, project, session time, mode, context and 5h/7d limits, plus the git branch, changes, stashes and branches"
+    }
+  ]
+}

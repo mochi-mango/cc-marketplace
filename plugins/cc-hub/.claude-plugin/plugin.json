@@ -1,0 +1,71 @@
+{
+  "name": "cc-hub",
+  "version": "0.1.0",
+  "license": "MIT",
+  "author": {
+    "name": "local"
+  },
+  "description": "Status line and git row in one: model, project, session time, mode, context and 5h/7d limits, plus the git branch, changes, stashes and branches",
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "position": {
+      "type": "string",
+      "title": "Status line position",
+      "description": "above: above the prompt; below: under the prompt, where a statusline command sits (it replaces the command output)",
+      "default": "below",
+      "options": [
+        "below",
+        "above"
+      ]
+    },
+    "bar": {
+      "type": "number",
+      "title": "Bar width",
+      "description": "Cells in each bar; 0 hides the bars",
+      "default": 15
+    },
+    "barStyle": {
+      "type": "string",
+      "title": "Bar style",
+      "description": "slim: ▰▱ (thin); block: █░ (full-height, easiest to read); ascii: #- (any font)",
+      "default": "slim",
+      "options": [
+        "slim",
+        "block",
+        "ascii"
+      ]
+    },
+    "fullPath": {
+      "type": "boolean",
+      "title": "Full project path",
+      "description": "Show the whole project path instead of its folder name",
+      "default": false
+    },
+    "git": {
+      "type": "boolean",
+      "title": "Git row",
+      "description": "Show the git row above the prompt",
+      "default": true
+    },
+    "gitPosition": {
+      "type": "string",
+      "title": "Git row position",
+      "description": "above: above the prompt; below: under the prompt, where a statusline command sits",
+      "default": "above",
+      "options": [
+        "above",
+        "below"
+      ]
+    },
+    "order": {
+      "type": "string",
+      "title": "Order",
+      "description": "When the git row and the status line share a place: which comes first",
+      "default": "git-first",
+      "options": [
+        "git-first",
+        "status-first"
+      ]
+    }
+  }
+}

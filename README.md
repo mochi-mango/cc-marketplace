@@ -1,0 +1,38 @@
+# cc-marketplace
+
+A Claude Code marketplace with one plugin, **`cc-hub`**: the status line and the git row in one.
+
+```
+⎇ main +120,-34 +1,~3,-2,?4 ↑1,↓0 ≡ 2 ⌥ 5
+👾 Opus 5.5 high ϟ │ claude-statusline │ 1h 5m │ ► auto
+ctx ▰▰▰▰▱▱▱▱▱▱ 42% (84k/200k) │ 5h ▰▰▰▰▰▰▰▱▱▱ 67% (1h 30m) │ 7d ▰▰▰▰▰▰▰▰▰▱ 91% (2d 7h)
+```
+
+- **Git row**: the current branch, with `*` (yellow) while tracked changes are not committed, lines added/removed (+ -), file counts (added +, modified ~, deleted -, untracked ?), commits ahead/behind (↑ ↓), stashes (≡) and local branches (⌥). It refreshes every 4 seconds and after every Bash, Edit or Write call, and is hidden outside a git repository.
+- **Status line**: the model with its effort and a bolt `ϟ` in fast mode, the project folder, the session time, the permission mode with its icon (`○ manual`, `» accept edits`, `◇ plan`, `► auto`, `‼ bypass`); then the context window and the 5-hour and 7-day limits, green below 60%, yellow from 60% and red from 85%. A limit with no data yet shows `--`; rate limits come only with a Pro/Max subscription, after the first reply of the session. The effort shows once the first reply has come, or earlier when it is set in settings.
+
+Both are drawn by Claude Code itself from the session's figures, with no statusline command to run, and indented to line up with the prompt's text.
+
+## Install
+
+```sh
+claude plugin marketplace add mochi-mango/cc-marketplace
+claude plugin install cc-hub@cc-marketplace
+```
+
+## Options
+
+In `/config`:
+
+- `position`: where the status line draws: `below` (the default) under the prompt, where a statusline command sits, replacing its output; or `above` the prompt.
+- `gitPosition`: where the git row draws: `above` (the default) or `below`.
+- `order`: when both share a place, `git-first` (the default) or `status-first`.
+- `bar`: the bar width, 15 by default (`0` hides the bars).
+- `barStyle`: `slim` (`▰▱`, the default), `block` (`█░`, full-height cells, the easiest to read) or `ascii` (`#-`, for any font).
+- `fullPath`: the whole project path instead of the folder name.
+- `git`: show the git row (on by default).
+
+
+## Colors
+
+Everything uses the terminal's own 16 colors, so when you change the terminal theme, the rows change with it. The git row: magenta for the branch and branch count, green for added lines and files and push (↑), blue for modified files and stashes, red for deleted, yellow for untracked, pull (↓) and the uncommitted `*`. The status line: the model bright blue, the folder green, the session time gray, the mode colored by risk (plan cyan, auto yellow, bypass red), and the bars green, yellow or red by use.
