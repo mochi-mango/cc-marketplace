@@ -684,8 +684,9 @@ export const register: Register = (on, options) => {
     return (
       <Box flexDirection="column" paddingLeft={2}>
         {rows.map(row => (
-          // The row's text shrinks first, so the button stays on the same line.
-          <Box flexDirection="row" flexWrap="nowrap">
+          // The row's text shrinks first, so the button stays on the same line;
+          // one line tall, so the shrunk text leaves no blank line under it.
+          <Box flexDirection="row" flexWrap="nowrap" height={1} overflow="hidden">
             <Box flexShrink={1}>
               <Text wrap="truncate">
                 {row.pieces.map(p => <Text color={p.color} bold={p.bold}>{p.text}</Text>)}
