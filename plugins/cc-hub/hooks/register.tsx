@@ -26,6 +26,8 @@ const selectedAtom = atom({ plugin: 'cc-hub', key: 'selected' } as const, null)
 const PANE = 'cc-hub-git'
 const remotesAt = atom({ plugin: 'cc-hub', key: 'remotesAt' } as const, 0)
 const branchesAt = atom({ plugin: 'cc-hub', key: 'branchesAt' } as const, 0)
+// Whether the git pane is open: the git row's button reads it to say show or hide.
+const paneShown = atom({ plugin: 'cc-hub', key: 'paneShown' } as const, false)
 const LIST_ROWS = 3
 
 // ── colors ──────────────────────────────────────────────────────────────────
@@ -444,6 +446,16 @@ async function openPane($: EngineInterface) {
   paneOpen = true
   await refreshPane($)
   await $.ui.open({ id: PANE, title: 'Git status' })
+  await update($, paneShown, () => true)
+}
+
+// The git row's button: hides the pane when it is open, shows it otherwise.
+async function togglePane($: EngineInterface) {
+  if ((await $.ui.panes()).some(p => p.id === PANE)) {
+    await $.ui.close({ id: PANE })
+    paneOpen = false
+    await update($, paneShown, () => false)
+  } else await openPane($)
 }
 
 // Moves a short list (remotes, branches) by one row, kept within the list.
@@ -554,7 +566,10 @@ export const register: Register = (on, options) => {
   })
 
   on('ui.close', async ($, e, next) => {
-    if (e.id === PANE) paneOpen = false
+    if (e.id === PANE) {
+      paneOpen = false
+      await update($, paneShown, () => false)
+    }
     return next(e)
   })
 
@@ -664,7 +679,8 @@ export const register: Register = (on, options) => {
     const rows = await rowsAt($, 'above', places)
     if (!rows.length) return next(e)
     const { Box, Text, Button } = $.ui.resolve(e)
-    // The git row ends with a show button that opens the git pane.
+    const shown = await read($, paneShown)
+    // The git row ends with a button that shows the git pane, or hides it when open.
     return (
       <Box flexDirection="column" paddingLeft={2}>
         {rows.map(row => (
@@ -677,8 +693,8 @@ export const register: Register = (on, options) => {
             </Box>
             {row.isGit ? (
               <Box flexShrink={0} marginLeft={1}>
-                <Button key="show-git-pane" plain onPress={() => openPane($)}>
-                  <Text color={TERMINAL.dim}>[show]</Text>
+                <Button key="toggle-git-pane" plain onPress={() => togglePane($)}>
+                  <Text color={TERMINAL.dim}>{shown ? '[hide]' : '[show]'}</Text>
                 </Button>
               </Box>
             ) : null}

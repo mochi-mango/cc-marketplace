@@ -47,6 +47,6 @@ export type GitPaneData = {
 
 declare module 'claude-code' {
   interface PluginState {
-    'cc-hub': { data: SlData | null; effort: string | null; git: GitInfo | null; pane: GitPaneData | null; selected: string | null; remotesAt: number; branchesAt: number }
+    'cc-hub': { data: SlData | null; effort: string | null; git: GitInfo | null; pane: GitPaneData | null; selected: string | null; remotesAt: number; branchesAt: number; paneShown: boolean }
   }
 }
