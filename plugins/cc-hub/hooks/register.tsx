@@ -151,7 +151,8 @@ async function refresh($: EngineInterface) {
 // ── drawing ─────────────────────────────────────────────────────────────────
 // The lines as data: each a list of pieces; the render hooks turn them into
 // Text with their own surface's elements.
-type Piece = { text: string; color?: string; bold?: boolean }
+// `action` makes the piece a button that runs that slash command (its picker).
+type Piece = { text: string; color?: string; bold?: boolean; action?: string }
 // Bar styles: slim parallelograms, full-height blocks (easier to read), or plain ASCII.
 type BarStyle = { cells: number; full: string; empty: string }
 const BAR_STYLES: Record<string, [string, string]> = {
@@ -173,7 +174,12 @@ function bar(pct: number, color: string, { cells, full, empty }: BarStyle): Piec
   ]
 }
 
-function meter(label: string, pct: number | null | undefined, extra: string, style: BarStyle): Piece[] {
+// The meter's pieces all run `action`: one button over the label, the bar and the numbers.
+function meter(label: string, pct: number | null | undefined, extra: string, style: BarStyle, action: string): Piece[] {
+  return meterPieces(label, pct, extra, style).map(p => ({ ...p, action }))
+}
+
+function meterPieces(label: string, pct: number | null | undefined, extra: string, style: BarStyle): Piece[] {
   if (pct == null || !Number.isFinite(pct)) return [{ text: `${label} --`, color: GRAY }]
   const p = Math.round(pct)
   const color = usageColor(p)
@@ -183,6 +189,23 @@ function meter(label: string, pct: number | null | undefined, extra: string, sty
     { text: `${p}%`, color, bold: true },
     ...(extra ? [{ text: ` (${extra})`, color: GRAY }] : []),
   ]
+}
+
+// A row's runs: pieces in a row with one action are one button; its key is
+// `run-<action>`, then `run-<action>-2` and on where the action comes again.
+type Segment = { action?: string; key: string; pieces: Piece[] }
+function segmentsOf(pieces: Piece[]): Segment[] {
+  const segs: Segment[] = []
+  const seen: Record<string, number> = {}
+  for (const p of pieces) {
+    const last = segs[segs.length - 1]
+    if (last && last.action === p.action) last.pieces.push(p)
+    else {
+      const n = p.action ? (seen[p.action] = (seen[p.action] ?? 0) + 1) : 0
+      segs.push({ action: p.action, key: p.action ? `run-${p.action}${n > 1 ? `-${n}` : ''}` : `t${segs.length}`, pieces: [p] })
+    }
+  }
+  return segs
 }
 
 const joinParts = (parts: Piece[][]): Piece[] => parts.flatMap((p, i) => (i ? [SEP, ...p] : p))
@@ -200,8 +223,9 @@ async function buildLines($: EngineInterface, { bar: barStyle, fullPath }: Look)
   if (d.model)
     line1.push([
       { text: '👾 ' },
-      { text: d.effort ? `${d.model} ${d.effort}` : d.model, color: BRIGHT_BLUE },
-      ...(d.fast ? [{ text: ' ϟ', color: YELLOW, bold: true }] : []),
+      { text: d.model, color: BRIGHT_BLUE, action: 'model' },
+      ...(d.effort ? [{ text: ' ' }, { text: d.effort, color: BRIGHT_BLUE, action: 'effort' }] : []),
+      ...(d.fast ? [{ text: ' ' }, { text: 'ϟ', color: YELLOW, bold: true, action: 'fast' }] : []),
     ])
   if (shown) line1.push([{ text: shown, color: GREEN, bold: true }])
   line1.push([{ text: fmtSpan(d.now - d.startedAt, true), color: GRAY }])
@@ -209,9 +233,9 @@ async function buildLines($: EngineInterface, { bar: barStyle, fullPath }: Look)
 
   const ctxExtra = d.ctxTokens != null && d.ctxWindow ? `${fmtTokens(d.ctxTokens)}/${fmtTokens(d.ctxWindow)}` : ''
   const line2: Piece[][] = [
-    meter('ctx', d.ctxPercent, ctxExtra, barStyle),
-    meter('5h', d.fiveHour?.percent, fmtLeft(d.fiveHour?.resetsAt ?? null, d.now), barStyle),
-    meter('7d', d.sevenDay?.percent, fmtLeft(d.sevenDay?.resetsAt ?? null, d.now), barStyle),
+    meter('ctx', d.ctxPercent, ctxExtra, barStyle, 'context'),
+    meter('5h', d.fiveHour?.percent, fmtLeft(d.fiveHour?.resetsAt ?? null, d.now), barStyle, 'usage'),
+    meter('7d', d.sevenDay?.percent, fmtLeft(d.sevenDay?.resetsAt ?? null, d.now), barStyle, 'usage'),
   ]
 
   return [joinParts(line1), joinParts(line2)]
@@ -350,6 +374,16 @@ async function rowsAt($: EngineInterface, place: Place, { position, gitPosition,
   const status: Row[] = position === place ? ((await buildLines($, look)) ?? []).map(pieces => ({ pieces })) : []
   const gitRows: Row[] = git ? [{ pieces: git, isGit: true }] : []
   return order === 'status-first' ? [...status, ...gitRows] : [...gitRows, ...status]
+}
+
+// A piece's button: runs its slash command (/model, /effort: their pickers);
+// where the engine refuses the run, the command in the prompt instead.
+async function runAction($: EngineInterface, command: string) {
+  try {
+    await $.command.run({ command })
+  } catch {
+    await $.prompt.fill({ text: `/${command} ` })
+  }
 }
 
 // ── git pane ────────────────────────────────────────────────────────────────
@@ -687,10 +721,16 @@ export const register: Register = (on, options) => {
           // The row's text shrinks first, so the button stays on the same line;
           // one line tall, so the shrunk text leaves no blank line under it.
           <Box flexDirection="row" flexWrap="nowrap" height={1} overflow="hidden">
-            <Box flexShrink={1}>
-              <Text wrap="truncate">
-                {row.pieces.map(p => <Text color={p.color} bold={p.bold}>{p.text}</Text>)}
-              </Text>
+            <Box flexDirection="row" flexShrink={1} overflow="hidden">
+              {segmentsOf(row.pieces).map(seg =>
+                seg.action ? (
+                  <Button key={seg.key} plain onPress={() => runAction($, seg.action!)}>
+                    {seg.pieces.map(p => <Text color={p.color} bold={p.bold}>{p.text}</Text>)}
+                  </Button>
+                ) : (
+                  seg.pieces.map(p => <Text color={p.color} bold={p.bold} wrap="truncate">{p.text}</Text>)
+                ),
+              )}
             </Box>
             {row.isGit ? (
               <Box flexShrink={0} marginLeft={1}>
@@ -705,20 +745,31 @@ export const register: Register = (on, options) => {
     )
   })
 
-  // Below the prompt, where a statusline command's output sits (it is not drawn).
+  // Below the prompt: the rows, then the engine's hint line under them. Drawn in
+  // the hint's place, not the StatusLine's, as only it takes a press (the effort).
   if (position === 'below' || (showGit && gitPosition === 'below')) {
-    on('ui.render', { component: 'StatusLine' }, async ($, e, next) => {
-      // Up to five rows; fewer where the screen has no room for more.
-      const rows = (await rowsAt($, 'below', places)).slice(0, e.props.maxRows)
+    on('ui.render', { component: 'PromptHint' }, async ($, e, next) => {
+      if (e.surface !== 'terminal') return next(e)
+      const rows = await rowsAt($, 'below', places)
       if (!rows.length) return next(e)
-      const { Box, Text } = $.ui.resolve(e)
+      const { Box, Text, Button } = $.ui.resolve(e)
+      const hint = await next(e)
       return (
         <Box flexDirection="column">
           {rows.map(row => (
-            <Text wrap="truncate">
-              {row.pieces.map(p => <Text color={p.color} bold={p.bold}>{p.text}</Text>)}
-            </Text>
+            <Box flexDirection="row" flexWrap="nowrap" height={1} overflow="hidden">
+              {segmentsOf(row.pieces).map(seg =>
+                seg.action ? (
+                  <Button key={seg.key} plain onPress={() => runAction($, seg.action!)}>
+                    {seg.pieces.map(p => <Text color={p.color} bold={p.bold}>{p.text}</Text>)}
+                  </Button>
+                ) : (
+                  seg.pieces.map(p => <Text color={p.color} bold={p.bold} wrap="truncate">{p.text}</Text>)
+                ),
+              )}
+            </Box>
           ))}
+          {hint}
         </Box>
       )
     })
