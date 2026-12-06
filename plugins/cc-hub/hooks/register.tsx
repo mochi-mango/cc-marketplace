@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { GitInfo, SlData } from '../types'
+import type { FileEntry, GitInfo, GitPaneData, SlData } from '../types'
 
 // cc-hub: the status line and the git row in one plugin.
 //
@@ -21,6 +21,12 @@ const data = atom({ plugin: 'cc-hub', key: 'data' } as const, null)
 // The effort the last main-loop request carried; null before the first.
 const effortAtom = atom({ plugin: 'cc-hub', key: 'effort' } as const, null)
 const gitInfo = atom({ plugin: 'cc-hub', key: 'git' } as const, null)
+const paneData = atom({ plugin: 'cc-hub', key: 'pane' } as const, null)
+const selectedAtom = atom({ plugin: 'cc-hub', key: 'selected' } as const, null)
+const PANE = 'cc-hub-git'
+const remotesAt = atom({ plugin: 'cc-hub', key: 'remotesAt' } as const, 0)
+const branchesAt = atom({ plugin: 'cc-hub', key: 'branchesAt' } as const, 0)
+const LIST_ROWS = 3
 
 // ── colors ──────────────────────────────────────────────────────────────────
 const RED = 'ansi256(1)'
@@ -335,11 +341,125 @@ async function refreshGit($: EngineInterface) {
 type Place = 'above' | 'below'
 type Places = { position: Place; gitPosition: Place; order: 'git-first' | 'status-first'; showGit: boolean; look: Look }
 
-async function rowsAt($: EngineInterface, place: Place, { position, gitPosition, order, showGit, look }: Places): Promise<Piece[][]> {
+type Row = { pieces: Piece[]; isGit?: true }
+
+async function rowsAt($: EngineInterface, place: Place, { position, gitPosition, order, showGit, look }: Places): Promise<Row[]> {
   const git = showGit && gitPosition === place ? await buildGitLine($) : null
-  const status = position === place ? ((await buildLines($, look)) ?? []) : []
-  const gitRows = git ? [git] : []
+  const status: Row[] = position === place ? ((await buildLines($, look)) ?? []).map(pieces => ({ pieces })) : []
+  const gitRows: Row[] = git ? [{ pieces: git, isGit: true }] : []
   return order === 'status-first' ? [...status, ...gitRows] : [...gitRows, ...status]
+}
+
+// ── git pane ────────────────────────────────────────────────────────────────
+// /git-panel (or the git row's show button) opens it: remotes, staged, partly staged, unstaged, untracked and
+// conflicted files, the local branches, and the diff of the file picked.
+
+let paneOpen = false
+let paneBusy = false
+
+const gitRun = ($: EngineInterface): Run => argv =>
+  $.process.run(argv, { timeoutMs: 10_000 }).catch(() => ({ exitCode: 1, stdout: '' }))
+
+// A porcelain v2 line's path: the fields after the fixed ones; a rename's is
+// "new<TAB>old", shown as "old → new".
+function statusPath(line: string, fixed: number): string {
+  const rest = line.split(' ').slice(fixed).join(' ')
+  const [now, was] = rest.split('\t')
+  return was ? `${was} → ${now}` : (now ?? rest)
+}
+
+async function readPane(run: Run, selected: string | null): Promise<GitPaneData | null> {
+  const status = await run(['git', 'status', '--porcelain=v2', '--branch', '--untracked-files=all'])
+  if (status.exitCode !== 0) return null
+  const d: GitPaneData = {
+    branch: '', upstream: null, ahead: 0, behind: 0, remotes: [],
+    staged: [], partial: [], unstaged: [], untracked: [], conflicts: [], branches: [],
+    selected, diff: null,
+  }
+  for (const l of splitLines(status.stdout)) {
+    if (l.startsWith('# branch.head ')) d.branch = l.slice(14)
+    else if (l.startsWith('# branch.upstream ')) d.upstream = l.slice(18)
+    else if (l.startsWith('# branch.ab ')) {
+      const m = /\+(\d+) -(\d+)/.exec(l)
+      if (m) { d.ahead = Number(m[1]); d.behind = Number(m[2]) }
+    } else if (l.startsWith('? ')) d.untracked.push({ path: l.slice(2), code: '?' })
+    else if (l.startsWith('u ')) d.conflicts.push({ path: statusPath(l, 10), code: l.slice(2, 4) })
+    else if (l.startsWith('1 ') || l.startsWith('2 ')) {
+      const xy = l.slice(2, 4)
+      const entry = { path: statusPath(l, l.startsWith('1 ') ? 8 : 9), code: xy }
+      const x = xy[0] !== '.'
+      const y = xy[1] !== '.'
+      if (x && y) d.partial.push(entry)
+      else if (x) d.staged.push(entry)
+      else if (y) d.unstaged.push(entry)
+    }
+  }
+
+  const [remotes, heads] = await Promise.all([
+    run(['git', 'remote', '-v']),
+    run(['git', 'for-each-ref', '--format=%(HEAD)\t%(refname:short)\t%(upstream:short)\t%(upstream:track)', 'refs/heads']),
+  ])
+  for (const l of splitLines(remotes.stdout)) {
+    const m = /^(\S+)\s+(\S+)\s+\(fetch\)$/.exec(l)
+    if (m) d.remotes.push({ name: m[1] ?? '', url: m[2] ?? '' })
+  }
+  for (const l of splitLines(heads.stdout)) {
+    const [head, name, upstream, track] = l.split('\t')
+    d.branches.push({ name: name ?? '', current: head === '*', upstream: upstream ?? '', track: track ?? '' })
+  }
+
+  // The picked file's diff: staged and unstaged parts, or the whole file when untracked.
+  if (selected) {
+    const file = selected.includes(' → ') ? (selected.split(' → ')[1] ?? selected) : selected
+    const has = (list: FileEntry[]) => list.some(f => f.path === selected)
+    if (has(d.untracked)) {
+      d.diff = (await run(['git', 'diff', '--no-index', '--', '/dev/null', file])).stdout
+    } else if (has(d.staged) || has(d.partial) || has(d.unstaged) || has(d.conflicts)) {
+      const [cached, work] = await Promise.all([
+        run(['git', 'diff', '--cached', '--', file]),
+        run(['git', 'diff', '--', file]),
+      ])
+      d.diff = [cached.stdout, work.stdout].filter(Boolean).join('\n')
+    } else {
+      d.selected = null
+    }
+  }
+  return d
+}
+
+async function refreshPane($: EngineInterface) {
+  if (!paneOpen || paneBusy) return
+  paneBusy = true
+  try {
+    const d = await readPane(gitRun($), await read($, selectedAtom))
+    await update($, paneData, () => d)
+  } catch {
+    // keep the last view
+  } finally {
+    paneBusy = false
+  }
+}
+
+async function openPane($: EngineInterface) {
+  paneOpen = true
+  await refreshPane($)
+  await $.ui.open({ id: PANE, title: 'Git status' })
+}
+
+// Moves a short list (remotes, branches) by one row, kept within the list.
+async function scrollList($: EngineInterface, which: 'remotes' | 'branches', delta: number) {
+  const d = await read($, paneData)
+  const total = which === 'remotes' ? (d?.remotes.length ?? 0) : (d?.branches.length ?? 0)
+  const max = Math.max(0, total - LIST_ROWS)
+  const move = (at: number) => Math.min(max, Math.max(0, at + delta))
+  if (which === 'remotes') await update($, remotesAt, move)
+  else await update($, branchesAt, move)
+}
+
+async function pickFile($: EngineInterface, path: string) {
+  const cur = await read($, selectedAtom)
+  await update($, selectedAtom, () => (cur === path ? null : path))
+  await refreshPane($)
 }
 
 // ── module ──────────────────────────────────────────────────────────────────
@@ -354,12 +474,16 @@ export const register: Register = (on, options) => {
   const look: Look = { bar: { cells: barCells, full, empty }, fullPath }
 
   on('session.start', async ($, e, next) => {
+    await $.command.register({ name: 'git-panel', description: 'Open the git status pane: remotes, staged and unstaged files, branches, diffs' })
+
     void refresh($)
     $.clock.every(REFRESH_MS, () => refresh($))
     if (showGit) {
       void refreshGit($)
       $.clock.every(GIT_REFRESH_MS, () => refreshGit($))
     }
+    // The pane reads only while open.
+    $.clock.every(GIT_REFRESH_MS, () => refreshPane($))
     return next(e)
   })
 
@@ -380,7 +504,10 @@ export const register: Register = (on, options) => {
   // Re-read git right after a tool that may touch the repo.
   on('tool.call', async ($, e, next) => {
     const result = await next(e)
-    if (showGit && ['Bash', 'PowerShell', 'Edit', 'Write', 'NotebookEdit'].includes(e.tool)) void refreshGit($)
+    if (['Bash', 'PowerShell', 'Edit', 'Write', 'NotebookEdit'].includes(e.tool)) {
+      if (showGit) void refreshGit($)
+      void refreshPane($)
+    }
     // A shell's cd moves the directory Claude works in; a result grows the context.
     schedule($)
     return result
@@ -421,19 +548,141 @@ export const register: Register = (on, options) => {
     return result
   })
 
+  on('command.run', { command: 'git-panel' }, async $ => {
+    await openPane($)
+    return { text: 'Git status pane opened.' }
+  })
+
+  on('ui.close', async ($, e, next) => {
+    if (e.id === PANE) paneOpen = false
+    return next(e)
+  })
+
+  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    const { Box, Text, Button, Code } = $.ui.resolve(e)
+    const d = await read($, paneData)
+    if (!d) return <Text dimColor>Not a git repository, or git is not available.</Text>
+    const c = TERMINAL
+
+    // Remotes and branches: at most three rows, ▲ ▼ move through the rest.
+    const listHead = (title: string, which: 'remotes' | 'branches', at: number, total: number) => (
+      <Box flexDirection="row">
+        <Text bold>{title} ({total})</Text>
+        {total > LIST_ROWS ? (
+          <>
+            <Text color={c.dim}>  {at + 1}-{Math.min(total, at + LIST_ROWS)}/{total} </Text>
+            <Button key={`up:${which}`} plain dimColor={at === 0} onPress={() => scrollList($, which, -1)}>▲</Button>
+            <Text> </Text>
+            <Button key={`down:${which}`} plain dimColor={at + LIST_ROWS >= total} onPress={() => scrollList($, which, 1)}>▼</Button>
+          </>
+        ) : null}
+      </Box>
+    )
+    const rAt = Math.min(await read($, remotesAt), Math.max(0, d.remotes.length - LIST_ROWS))
+    const bAt = Math.min(await read($, branchesAt), Math.max(0, d.branches.length - LIST_ROWS))
+
+    // ● staged · ◐ partly staged · ○ not staged or untracked · ✕ conflict
+    const section = (title: string, icon: string, color: string, files: FileEntry[]) =>
+      files.length === 0 ? null : (
+        <Box flexDirection="column" marginTop={1}>
+          <Text bold color={color}>{title} ({files.length})</Text>
+          {files.map(f => (
+            <Button key={`f:${title}:${f.path}`} plain onPress={() => pickFile($, f.path)}>
+              <Text>
+                <Text color={c.branch}>{d.selected === f.path ? '› ' : '  '}</Text>
+                <Text color={color}>{icon}</Text> {f.path}
+              </Text>
+            </Button>
+          ))}
+        </Box>
+      )
+
+    const clean = !d.staged.length && !d.partial.length && !d.unstaged.length && !d.untracked.length && !d.conflicts.length
+
+    return (
+      <Box flexDirection="column">
+        <Text>
+          <Text bold color={c.branch}>⎇ {d.branch}</Text>
+          {d.upstream ? <Text color={c.dim}> → {d.upstream}</Text> : null}
+          <Text> </Text>
+          <Text color={c.ahead}>↑{d.ahead}</Text>
+          <Text color={c.dim}>,</Text>
+          <Text color={c.behind}>↓{d.behind}</Text>
+        </Text>
+
+        <Box flexDirection="column" marginTop={1}>
+          {listHead('Remotes', 'remotes', rAt, d.remotes.length)}
+          {d.remotes.length === 0 ? <Text dimColor>  none</Text> : null}
+          {d.remotes.slice(rAt, rAt + LIST_ROWS).map(r => (
+            <Text wrap="truncate">  <Text color={c.branch}>{r.name}</Text> <Text color={c.dim}>{r.url}</Text></Text>
+          ))}
+        </Box>
+
+        <Box flexDirection="column" marginTop={1}>
+          {listHead('Branches', 'branches', bAt, d.branches.length)}
+          {d.branches.slice(bAt, bAt + LIST_ROWS).map(b => (
+            <Text wrap="truncate">
+              {b.current ? <Text color={c.branch} bold>* {b.name}</Text> : <Text>  {b.name}</Text>}
+              {b.upstream ? <Text color={c.dim}> → {b.upstream}</Text> : null}
+              {b.track ? <Text color={c.untracked}> {b.track}</Text> : null}
+            </Text>
+          ))}
+        </Box>
+
+        <Box marginTop={1}>
+          <Text color={c.dim}>
+            <Text color={c.added}>●</Text> staged  <Text color={c.untracked}>◐</Text> partly staged  <Text color={c.modified}>○</Text> not staged  <Text color={c.untracked}>○</Text> untracked  <Text color={c.deleted}>✕</Text> conflict
+          </Text>
+        </Box>
+
+        {/* The files and the diff scroll; the header above stays put. */}
+        <Box flexDirection="column" overflowY="scroll">
+          {clean ? <Box marginTop={1}><Text dimColor>Working tree clean.</Text></Box> : null}
+          {section('Conflicts', '✕', c.deleted, d.conflicts)}
+          {section('Staged', '●', c.added, d.staged)}
+          {section('Partly staged', '◐', c.untracked, d.partial)}
+          {section('Not staged', '○', c.modified, d.unstaged)}
+          {section('Untracked', '○', c.untracked, d.untracked)}
+
+          {d.selected ? (
+            <Box flexDirection="column" marginTop={1}>
+              <Text bold>Diff: {d.selected}</Text>
+              {d.diff ? <Code source={d.diff} format="diff" /> : <Text dimColor>No changes to show.</Text>}
+            </Box>
+          ) : clean ? null : (
+            <Box marginTop={1}><Text dimColor>Pick a file to see its diff.</Text></Box>
+          )}
+        </Box>
+      </Box>
+    )
+  })
+
   const places: Places = { position, gitPosition, order, showGit, look }
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey || e.props.view.agentId) return next(e)
     const rows = await rowsAt($, 'above', places)
     if (!rows.length) return next(e)
-    const { Box, Text } = $.ui.resolve(e)
+    const { Box, Text, Button } = $.ui.resolve(e)
+    // The git row ends with a show button that opens the git pane.
     return (
       <Box flexDirection="column" paddingLeft={2}>
         {rows.map(row => (
-          <Text wrap="truncate">
-            {row.map(p => <Text color={p.color} bold={p.bold}>{p.text}</Text>)}
-          </Text>
+          // The row's text shrinks first, so the button stays on the same line.
+          <Box flexDirection="row" flexWrap="nowrap">
+            <Box flexShrink={1}>
+              <Text wrap="truncate">
+                {row.pieces.map(p => <Text color={p.color} bold={p.bold}>{p.text}</Text>)}
+              </Text>
+            </Box>
+            {row.isGit ? (
+              <Box flexShrink={0} marginLeft={1}>
+                <Button key="show-git-pane" plain onPress={() => openPane($)}>
+                  <Text color={TERMINAL.dim}>[show]</Text>
+                </Button>
+              </Box>
+            ) : null}
+          </Box>
         ))}
       </Box>
     )
@@ -450,7 +699,7 @@ export const register: Register = (on, options) => {
         <Box flexDirection="column">
           {rows.map(row => (
             <Text wrap="truncate">
-              {row.map(p => <Text color={p.color} bold={p.bold}>{p.text}</Text>)}
+              {row.pieces.map(p => <Text color={p.color} bold={p.bold}>{p.text}</Text>)}
             </Text>
           ))}
         </Box>

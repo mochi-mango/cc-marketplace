@@ -13,6 +13,17 @@ ctx ▰▰▰▰▱▱▱▱▱▱ 42% (84k/200k) │ 5h ▰▰▰▰▰▰▰�
 
 Both are drawn by Claude Code itself from the session's figures, with no statusline command to run, and indented to line up with the prompt's text.
 
+## Git status pane
+
+`/git-panel`, or the `[show]` button at the end of the git row above the prompt, opens a pane with:
+
+- the branch and its upstream, with commits ahead/behind;
+- the remotes and the local branches (upstream and ahead/behind), three rows each, with ▲ ▼ to move through longer lists;
+- the files by state: `●` staged, `◐` partly staged, `○` not staged or untracked, `✕` conflict (the legend is in the pane);
+- the diff of the file you pick (press it again to hide it). The files and the diff scroll; the header stays put.
+
+It refreshes every 4 seconds while open and after every Bash, Edit or Write call.
+
 ## Install
 
 ```sh

@@ -27,8 +27,26 @@ export type GitInfo = {
   branches: number
 }
 
+export type FileEntry = { path: string; code: string }
+
+export type GitPaneData = {
+  branch: string
+  upstream: string | null
+  ahead: number
+  behind: number
+  remotes: { name: string; url: string }[]
+  staged: FileEntry[]
+  partial: FileEntry[]
+  unstaged: FileEntry[]
+  untracked: FileEntry[]
+  conflicts: FileEntry[]
+  branches: { name: string; current: boolean; upstream: string; track: string }[]
+  selected: string | null
+  diff: string | null
+}
+
 declare module 'claude-code' {
   interface PluginState {
-    'cc-hub': { data: SlData | null; effort: string | null; git: GitInfo | null }
+    'cc-hub': { data: SlData | null; effort: string | null; git: GitInfo | null; pane: GitPaneData | null; selected: string | null; remotesAt: number; branchesAt: number }
   }
 }
