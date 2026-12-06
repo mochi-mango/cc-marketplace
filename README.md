@@ -13,9 +13,21 @@ ctx ▰▰▰▰▱▱▱▱▱▱ 42% (84k/200k) │ 5h ▰▰▰▰▰▰▰�
 
 Both are drawn by Claude Code itself from the session's figures, with no statusline command to run, and indented to line up with the prompt's text.
 
+## Clickable
+
+The status line's pieces run the command that changes or explains them:
+
+- the model: `/model`, the model picker;
+- the effort: `/effort`, the effort picker;
+- the bolt `ϟ`: `/fast`, turns fast mode off;
+- the `ctx` meter: `/context`;
+- the `5h` and `7d` meters: `/usage`.
+
+A command run while Claude is answering waits for the answer to end.
+
 ## Git status pane
 
-`/git-panel`, or the `[show]` button at the end of the git row above the prompt, opens a pane with:
+`/git-panel`, or the `[show]` button at the end of the git row above the prompt, opens a pane; the button then reads `[hide]` and closes it. The pane has:
 
 - the branch and its upstream, with commits ahead/behind;
 - the remotes and the local branches (upstream and ahead/behind), three rows each, with ▲ ▼ to move through longer lists;
@@ -35,7 +47,7 @@ claude plugin install cc-hub@cc-marketplace
 
 In `/config`:
 
-- `position`: where the status line draws: `below` (the default) under the prompt, where a statusline command sits, replacing its output; or `above` the prompt.
+- `position`: where the status line draws: `below` (the default) under the prompt, above its hint line; or `above` the prompt.
 - `gitPosition`: where the git row draws: `above` (the default) or `below`.
 - `order`: when both share a place, `git-first` (the default) or `status-first`.
 - `bar`: the bar width, 15 by default (`0` hides the bars).
