@@ -299,16 +299,16 @@ async function buildGitLine($: EngineInterface): Promise<Piece[] | null> {
 // ── git row: colors ────────────────────────────────────────────────────────────────
 type GitColors = {
   branch: string; branches: string; plus: string; added: string; ahead: string
-  modified: string; stash: string; minus: string; deleted: string
+  modified: string; stash: string; partial: string; minus: string; deleted: string
   untracked: string; behind: string; dim: string
 }
 
-// purple: branch, branches · green: added, push (↑) · blue: modified, stash
+// purple: branch, branches, partly staged · green: added, push (↑) · blue: modified, stash
 // red: deleted · yellow: untracked, pull (↓)
 // The terminal's own 16 colors: the terminal theme decides the shades.
 const TERMINAL: GitColors = {
   branch: 'ansi256(5)', branches: 'ansi256(5)', plus: 'ansi256(2)', added: 'ansi256(2)', ahead: 'ansi256(2)',
-  modified: 'ansi256(4)', stash: 'ansi256(4)', minus: 'ansi256(1)', deleted: 'ansi256(1)',
+  modified: 'ansi256(4)', stash: 'ansi256(4)', partial: 'ansi256(5)', minus: 'ansi256(1)', deleted: 'ansi256(1)',
   untracked: 'ansi256(3)', behind: 'ansi256(3)', dim: 'ansi256(8)',
 }
 
@@ -798,7 +798,7 @@ export const register: Register = (on, options) => {
 
         <Box marginTop={1}>
           <Text color={c.dim}>
-            <Text color={c.added}>●</Text> staged  <Text color={c.untracked}>◐</Text> partly staged  <Text color={c.modified}>○</Text> not staged  <Text color={c.untracked}>○</Text> untracked  <Text color={c.deleted}>✕</Text> conflict
+            <Text color={c.added}>●</Text> staged  <Text color={c.partial}>◐</Text> partly staged  <Text color={c.modified}>○</Text> not staged  <Text color={c.untracked}>○</Text> untracked  <Text color={c.deleted}>✕</Text> conflict
           </Text>
         </Box>
 
@@ -807,7 +807,7 @@ export const register: Register = (on, options) => {
           {clean ? <Box marginTop={1}><Text dimColor>Working tree clean.</Text></Box> : null}
           {section('Conflicts', '✕', c.deleted, d.conflicts)}
           {section('Staged', '●', c.added, d.staged)}
-          {section('Partly staged', '◐', c.untracked, d.partial)}
+          {section('Partly staged', '◐', c.partial, d.partial)}
           {section('Not staged', '○', c.modified, d.unstaged)}
           {section('Untracked', '○', c.untracked, d.untracked)}
 
