@@ -34,3 +34,31 @@ test('the git pane has a history tab listing the branch commits', async ($, on) 
   expect(await status.find({ type: 'Text', text: /Remotes/ })).toBeUndefined()
   await status.unmount()
 })
+
+test('the branch list moves a page of three at a time', async ($, on) => {
+  const branches = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map(n => ({ name: `br-${n}`, current: n === 'a', upstream: '', track: '' }))
+  on('state.get', (_, e, next) =>
+    e.plugin === 'cc-hub' && e.key === 'pane' ? { value: { value: { ...PANE_DATA, branches }, version: 1 } } : next(e))
+
+  const ui = await $.ui.mount(PANE)
+  const shows = async (name: string) => (await ui.find({ type: 'Text', text: new RegExp(`${name}$`) })) !== undefined
+  expect(await ui.find({ type: 'Text', text: /1-3/ })).toBeDefined()
+  expect(await shows('br-c')).toBe(true)
+  expect(await shows('br-d')).toBe(false)
+
+  await ui.press({ key: 'down:branches' })
+  expect(await ui.find({ type: 'Text', text: /4-6/ })).toBeDefined()
+  expect(await shows('br-d')).toBe(true)
+  expect(await shows('br-c')).toBe(false)
+
+  await ui.press({ key: 'down:branches' })
+  expect(await ui.find({ type: 'Text', text: /7-7/ })).toBeDefined()
+  expect(await shows('br-g')).toBe(true)
+
+  await ui.press({ key: 'down:branches' })
+  expect(await shows('br-g')).toBe(true)
+
+  await ui.press({ key: 'up:branches' })
+  expect(await ui.find({ type: 'Text', text: /4-6/ })).toBeDefined()
+  await ui.unmount()
+})

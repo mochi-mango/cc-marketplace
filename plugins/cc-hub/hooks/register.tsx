@@ -539,12 +539,14 @@ async function togglePane($: EngineInterface) {
   } else await openPane($)
 }
 
-// Moves a short list (remotes, branches) by one row, kept within the list.
-async function scrollList($: EngineInterface, which: 'remotes' | 'branches', delta: number) {
+// Moves a short list (remotes, branches) by a page of LIST_ROWS rows, kept within the list.
+// The first row of a short list's last page: lists move a page (LIST_ROWS) at a time.
+const lastPage = (total: number) => Math.max(0, Math.floor((total - 1) / LIST_ROWS) * LIST_ROWS)
+
+async function scrollList($: EngineInterface, which: 'remotes' | 'branches', pages: number) {
   const d = await read($, paneData)
   const total = which === 'remotes' ? (d?.remotes.length ?? 0) : (d?.branches.length ?? 0)
-  const max = Math.max(0, total - LIST_ROWS)
-  const move = (at: number) => Math.min(max, Math.max(0, at + delta))
+  const move = (at: number) => Math.min(lastPage(total), Math.max(0, at + pages * LIST_ROWS))
   if (which === 'remotes') await update($, remotesAt, move)
   else await update($, branchesAt, move)
 }
@@ -682,20 +684,20 @@ export const register: Register = (on, options) => {
 
     // Remotes and branches: at most three rows, ▲ ▼ move through the rest.
     const listHead = (title: string, which: 'remotes' | 'branches', at: number, total: number) => (
-      <Box flexDirection="row">
-        <Text bold>{title} ({total})</Text>
+      // One line: the title and count, the arrows side by side, then the rows shown.
+      <Box flexDirection="row" flexWrap="nowrap">
+        <Text bold>{title} ({total}) </Text>
         {total > LIST_ROWS ? (
-          <>
-            <Text color={c.dim}>  {at + 1}-{Math.min(total, at + LIST_ROWS)}/{total} </Text>
-            <Button key={`up:${which}`} plain dimColor={at === 0} onPress={() => scrollList($, which, -1)}>▲</Button>
-            <Text> </Text>
-            <Button key={`down:${which}`} plain dimColor={at + LIST_ROWS >= total} onPress={() => scrollList($, which, 1)}>▼</Button>
-          </>
+          <Button key={`up:${which}`} plain dimColor={at === 0} onPress={() => scrollList($, which, -1)}>▲</Button>
         ) : null}
+        {total > LIST_ROWS ? (
+          <Button key={`down:${which}`} plain dimColor={at + LIST_ROWS >= total} onPress={() => scrollList($, which, 1)}>▼</Button>
+        ) : null}
+        {total > LIST_ROWS ? <Text color={c.dim}> {at + 1}-{Math.min(total, at + LIST_ROWS)}</Text> : null}
       </Box>
     )
-    const rAt = Math.min(await read($, remotesAt), Math.max(0, d.remotes.length - LIST_ROWS))
-    const bAt = Math.min(await read($, branchesAt), Math.max(0, d.branches.length - LIST_ROWS))
+    const rAt = Math.min(await read($, remotesAt), lastPage(d.remotes.length))
+    const bAt = Math.min(await read($, branchesAt), lastPage(d.branches.length))
 
     // ● staged · ◐ partly staged · ○ not staged or untracked · ✕ conflict
     const section = (title: string, icon: string, color: string, files: FileEntry[]) =>
