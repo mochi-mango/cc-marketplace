@@ -43,10 +43,13 @@ export type GitPaneData = {
   branches: { name: string; current: boolean; upstream: string; track: string }[]
   selected: string | null
   diff: string | null
+  commits: { hash: string; author: string; when: string; refs: string; subject: string }[]
+  commit: string | null
+  commitDiff: string | null
 }
 
 declare module 'claude-code' {
   interface PluginState {
-    'cc-hub': { data: SlData | null; effort: string | null; git: GitInfo | null; pane: GitPaneData | null; selected: string | null; remotesAt: number; branchesAt: number; paneShown: boolean }
+    'cc-hub': { data: SlData | null; effort: string | null; git: GitInfo | null; pane: GitPaneData | null; selected: string | null; remotesAt: number; branchesAt: number; paneShown: boolean; tab: 'status' | 'history'; commit: string | null }
   }
 }

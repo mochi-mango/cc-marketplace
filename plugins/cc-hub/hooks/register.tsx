@@ -23,6 +23,13 @@ const effortAtom = atom({ plugin: 'cc-hub', key: 'effort' } as const, null)
 const gitInfo = atom({ plugin: 'cc-hub', key: 'git' } as const, null)
 const paneData = atom({ plugin: 'cc-hub', key: 'pane' } as const, null)
 const selectedAtom = atom({ plugin: 'cc-hub', key: 'selected' } as const, null)
+// The agent whose transcript is in view, or null for main: only the band above the
+// prompt is told (`e.props.view`), and a drawing may not write state, so it is kept
+// here; the line under the prompt reads it at its next refresh.
+let viewing: string | null = null
+// The git pane's tab, and the commit picked on its history tab.
+const tabAtom = atom({ plugin: 'cc-hub', key: 'tab' } as const, 'status')
+const commitAtom = atom({ plugin: 'cc-hub', key: 'commit' } as const, null)
 const PANE = 'cc-hub-git'
 const remotesAt = atom({ plugin: 'cc-hub', key: 'remotesAt' } as const, 0)
 const branchesAt = atom({ plugin: 'cc-hub', key: 'branchesAt' } as const, 0)
@@ -218,9 +225,22 @@ async function buildLines($: EngineInterface, { bar: barStyle, fullPath }: Look)
   const shown = fullPath ? d.root.replace(/\\/g, '/') : baseName(d.root)
   const modeLook = mode ? (MODES[mode] ?? ['○', mode, GRAY]) : null
 
+  // An agent's transcript in view: its model, effort and context, and its name;
+  // no buttons, as /model and /effort change the session's, not the agent's.
+  const viewId = viewing
+  const agent = viewId ? ((await $.agent.list().catch(() => [])).find(a => a.id === viewId) ?? null) : null
+
   const line1: Piece[][] = []
   // fast: a bolt right after the effort
-  if (d.model)
+  if (agent) {
+    const effort = agent.effort !== undefined ? String(agent.effort) : d.effort
+    line1.push([
+      { text: '👾 ' },
+      { text: agent.model ? prettyModel(agent.model) : (d.model ?? '?'), color: BRIGHT_BLUE },
+      ...(effort ? [{ text: ` ${effort}`, color: BRIGHT_BLUE }] : []),
+    ])
+    line1.push([{ text: `↳ ${agent.name ?? agent.label}`, color: MAGENTA }])
+  } else if (d.model)
     line1.push([
       { text: '👾 ' },
       { text: d.model, color: BRIGHT_BLUE, action: 'model' },
@@ -231,9 +251,12 @@ async function buildLines($: EngineInterface, { bar: barStyle, fullPath }: Look)
   line1.push([{ text: fmtSpan(d.now - d.startedAt, true), color: GRAY }])
   if (modeLook) line1.push([{ text: `${modeLook[0]} ${modeLook[1]}`, color: modeLook[2] }])
 
-  const ctxExtra = d.ctxTokens != null && d.ctxWindow ? `${fmtTokens(d.ctxTokens)}/${fmtTokens(d.ctxWindow)}` : ''
+  const ctxTokens = agent ? agent.tokenCount : d.ctxTokens
+  const ctxWindow = agent ? (agent.contextWindowSize ?? null) : d.ctxWindow
+  const ctxPercent = agent ? (ctxWindow && ctxTokens != null ? (ctxTokens / ctxWindow) * 100 : null) : d.ctxPercent
+  const ctxExtra = ctxTokens != null && ctxWindow ? `${fmtTokens(ctxTokens)}/${fmtTokens(ctxWindow)}` : ''
   const line2: Piece[][] = [
-    meter('ctx', d.ctxPercent, ctxExtra, barStyle, 'context'),
+    agent ? meterPieces('ctx', ctxPercent, ctxExtra, barStyle) : meter('ctx', ctxPercent, ctxExtra, barStyle, 'context'),
     meter('5h', d.fiveHour?.percent, fmtLeft(d.fiveHour?.resetsAt ?? null, d.now), barStyle, 'usage'),
     meter('7d', d.sevenDay?.percent, fmtLeft(d.sevenDay?.resetsAt ?? null, d.now), barStyle, 'usage'),
   ]
@@ -285,6 +308,8 @@ const TERMINAL: GitColors = {
 type Run = (argv: readonly string[]) => Promise<{ exitCode: number; stdout: string }>
 
 const splitLines = (s: string) => s.split(/\r?\n/).filter(l => l.length > 0)
+// The history tab's length: the branch's latest commits.
+const LOG_COMMITS = 100
 
 const sumNumstat = (out: string) => {
   let plus = 0
@@ -404,13 +429,13 @@ function statusPath(line: string, fixed: number): string {
   return was ? `${was} → ${now}` : (now ?? rest)
 }
 
-async function readPane(run: Run, selected: string | null): Promise<GitPaneData | null> {
+async function readPane(run: Run, selected: string | null, commit: string | null): Promise<GitPaneData | null> {
   const status = await run(['git', 'status', '--porcelain=v2', '--branch', '--untracked-files=all'])
   if (status.exitCode !== 0) return null
   const d: GitPaneData = {
     branch: '', upstream: null, ahead: 0, behind: 0, remotes: [],
     staged: [], partial: [], unstaged: [], untracked: [], conflicts: [], branches: [],
-    selected, diff: null,
+    selected, diff: null, commits: [], commit, commitDiff: null,
   }
   for (const l of splitLines(status.stdout)) {
     if (l.startsWith('# branch.head ')) d.branch = l.slice(14)
@@ -431,10 +456,22 @@ async function readPane(run: Run, selected: string | null): Promise<GitPaneData 
     }
   }
 
-  const [remotes, heads] = await Promise.all([
+  const [remotes, heads, log] = await Promise.all([
     run(['git', 'remote', '-v']),
     run(['git', 'for-each-ref', '--format=%(HEAD)\t%(refname:short)\t%(upstream:short)\t%(upstream:track)', 'refs/heads']),
+    // The current branch's history; fields split by the unit separator, as a subject may hold a tab.
+    run(['git', 'log', `-n${LOG_COMMITS}`, '--format=%h%x1f%an%x1f%ar%x1f%D%x1f%s', 'HEAD']),
   ])
+  for (const l of splitLines(log.stdout)) {
+    const [hash, author, when, refs, subject] = l.split('\x1f')
+    d.commits.push({ hash: hash ?? '', author: author ?? '', when: when ?? '', refs: refs ?? '', subject: subject ?? '' })
+  }
+  // The picked commit's message, files and patch; gone from the list, unpicked.
+  if (commit) {
+    if (d.commits.some(c => c.hash === commit)) {
+      d.commitDiff = (await run(['git', 'show', '--stat', '--patch', '--format=%H%n%an <%ae>%n%ad%n%n%B', commit])).stdout
+    } else d.commit = null
+  }
   for (const l of splitLines(remotes.stdout)) {
     const m = /^(\S+)\s+(\S+)\s+\(fetch\)$/.exec(l)
     if (m) d.remotes.push({ name: m[1] ?? '', url: m[2] ?? '' })
@@ -467,7 +504,7 @@ async function refreshPane($: EngineInterface) {
   if (!paneOpen || paneBusy) return
   paneBusy = true
   try {
-    const d = await readPane(gitRun($), await read($, selectedAtom))
+    const d = await readPane(gitRun($), await read($, selectedAtom), await read($, commitAtom))
     await update($, paneData, () => d)
   } catch {
     // keep the last view
@@ -506,6 +543,16 @@ async function pickFile($: EngineInterface, path: string) {
   const cur = await read($, selectedAtom)
   await update($, selectedAtom, () => (cur === path ? null : path))
   await refreshPane($)
+}
+
+async function pickCommit($: EngineInterface, hash: string) {
+  const cur = await read($, commitAtom)
+  await update($, commitAtom, () => (cur === hash ? null : hash))
+  await refreshPane($)
+}
+
+async function pickTab($: EngineInterface, tab: 'status' | 'history') {
+  await update($, tabAtom, () => tab)
 }
 
 // ── module ──────────────────────────────────────────────────────────────────
@@ -599,6 +646,16 @@ export const register: Register = (on, options) => {
     return { text: 'Git status pane opened.' }
   })
 
+  // A switch of the view, where the engine raises it: the line follows at once.
+  on('ui.view', async ($, e, next) => {
+    const r = await next(e)
+    if (!r.deny) {
+      viewing = e.agentId ?? null
+      schedule($)
+    }
+    return r
+  })
+
   on('ui.close', async ($, e, next) => {
     if (e.id === PANE) {
       paneOpen = false
@@ -647,9 +704,11 @@ export const register: Register = (on, options) => {
       )
 
     const clean = !d.staged.length && !d.partial.length && !d.unstaged.length && !d.untracked.length && !d.conflicts.length
+    const tab = await read($, tabAtom)
 
-    return (
-      <Box flexDirection="column">
+    // The branch line and the tabs stay on both tabs.
+    const header = (
+      <>
         <Text>
           <Text bold color={c.branch}>⎇ {d.branch}</Text>
           {d.upstream ? <Text color={c.dim}> → {d.upstream}</Text> : null}
@@ -658,6 +717,53 @@ export const register: Register = (on, options) => {
           <Text color={c.dim}>,</Text>
           <Text color={c.behind}>↓{d.behind}</Text>
         </Text>
+        <Box flexDirection="row" marginTop={1}>
+          <Button key="tab:status" plain onPress={() => pickTab($, 'status')}>
+            <Text bold={tab === 'status'} underline={tab === 'status'} color={tab === 'status' ? undefined : c.dim}>Status</Text>
+          </Button>
+          <Text color={c.dim}> │ </Text>
+          <Button key="tab:history" plain onPress={() => pickTab($, 'history')}>
+            <Text bold={tab === 'history'} underline={tab === 'history'} color={tab === 'history' ? undefined : c.dim}>History ({d.commits.length})</Text>
+          </Button>
+        </Box>
+      </>
+    )
+
+    // History: the branch's commits, newest first; the ones not pushed yet (↑) in green.
+    if (tab === 'history') {
+      const unpushed = d.upstream ? d.ahead : 0
+      return (
+        <Box flexDirection="column">
+          {header}
+          <Box flexDirection="column" overflowY="scroll" marginTop={1}>
+            {d.commits.length === 0 ? <Text dimColor>No commits yet.</Text> : null}
+            {d.commits.map((k, i) => (
+              <Button key={`c:${k.hash}`} plain onPress={() => pickCommit($, k.hash)}>
+                <Text wrap="truncate">
+                  <Text color={c.branch}>{d.commit === k.hash ? '› ' : '  '}</Text>
+                  <Text color={i < unpushed ? c.ahead : c.untracked}>{k.hash}</Text>
+                  {k.refs ? <Text color={c.branch}> ({k.refs})</Text> : null}
+                  <Text> {k.subject}</Text>
+                  <Text color={c.dim}> · {k.author}, {k.when}</Text>
+                </Text>
+              </Button>
+            ))}
+            {d.commit ? (
+              <Box flexDirection="column" marginTop={1}>
+                <Text bold>Commit {d.commit}</Text>
+                {d.commitDiff ? <Code source={d.commitDiff} format="diff" /> : <Text dimColor>Nothing to show.</Text>}
+              </Box>
+            ) : d.commits.length ? (
+              <Box marginTop={1}><Text dimColor>Pick a commit to see its changes.</Text></Box>
+            ) : null}
+          </Box>
+        </Box>
+      )
+    }
+
+    return (
+      <Box flexDirection="column">
+        {header}
 
         <Box flexDirection="column" marginTop={1}>
           {listHead('Remotes', 'remotes', rAt, d.remotes.length)}
@@ -709,7 +815,9 @@ export const register: Register = (on, options) => {
   const places: Places = { position, gitPosition, order, showGit, look }
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    if (e.props.hasSurvey || e.props.view.agentId) return next(e)
+    // The band re-runs as the view moves to an agent's transcript and back.
+    viewing = e.props.view.agentId ?? null
+    if (e.props.hasSurvey) return next(e)
     const rows = await rowsAt($, 'above', places)
     if (!rows.length) return next(e)
     const { Box, Text, Button } = $.ui.resolve(e)
