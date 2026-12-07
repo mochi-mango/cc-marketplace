@@ -4,7 +4,7 @@ A Claude Code marketplace with one plugin, **`cc-hub`**: the status line and the
 
 ```
 ⎇ main +120,-34 +1,~3,-2,?4 ↑1,↓0 ≡ 2 ⌥ 5
-👾 Opus 5.5 high ϟ │ claude-statusline │ 1h 5m │ ► auto
+👾 Opus 5.5 high ϟ │ claude-statusline │ ◷ 1h 5m │ ► auto
 ctx ▰▰▰▰▱▱▱▱▱▱ 42% (84k/200k) │ 5h ▰▰▰▰▰▰▰▱▱▱ 67% (1h 30m) │ 7d ▰▰▰▰▰▰▰▰▰▱ 91% (2d 7h)
 ```
 

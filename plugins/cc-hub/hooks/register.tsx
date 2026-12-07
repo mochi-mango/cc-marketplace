@@ -258,7 +258,7 @@ async function buildLines($: EngineInterface, { bar: barStyle, fullPath }: Look)
       ...(d.fast ? [{ text: ' ' }, { text: 'ϟ', color: YELLOW, bold: true, action: 'fast' }] : []),
     ])
   if (shown) line1.push([{ text: shown, color: GREEN, bold: true }])
-  line1.push([{ text: fmtSpan(d.now - d.startedAt, true), color: GRAY }])
+  line1.push([{ text: `◷ ${fmtSpan(d.now - d.startedAt, true)}`, color: GRAY }])
   if (modeLook) line1.push([{ text: `${modeLook[0]} ${modeLook[1]}`, color: modeLook[2] }])
 
   const ctxTokens = agent ? agent.tokenCount : d.ctxTokens
