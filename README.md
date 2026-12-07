@@ -58,4 +58,4 @@ In `/config`:
 
 ## Colors
 
-Everything uses the terminal's own 16 colors, so when you change the terminal theme, the rows change with it. The git row: magenta for the branch and branch count, green for added lines and files and push (↑), blue for modified files and stashes, red for deleted, yellow for untracked, pull (↓) and the uncommitted `*`. The status line: the model bright blue, the folder green, the session time gray, the mode colored by risk (plan cyan, auto yellow, bypass red), and the bars green, yellow or red by use.
+Everything uses the terminal's own 16 colors, so when you change the terminal theme, the rows change with it. The git row: magenta for the branch and branch count, green for added lines and files and push (↑), blue for modified files and stashes, red for deleted, yellow for untracked, pull (↓) and the uncommitted `*`. The status line: the model bright blue, the effort by level from cold to hot (low cyan, medium green, high yellow, xhigh magenta, max bold red), the folder green, the session time gray, the mode colored by risk (plan cyan, auto yellow, bypass red), and the bars green, yellow or red by use.

@@ -46,6 +46,16 @@ const CYAN = 'ansi256(6)'
 const GRAY = 'ansi256(8)'
 const BRIGHT_BLUE = 'ansi256(12)'
 
+// The effort by its level, cold to hot; a level it does not know (a number) in the model's blue.
+const EFFORT_LOOK: Record<string, { color: string; bold?: boolean }> = {
+  low: { color: CYAN },
+  medium: { color: GREEN },
+  high: { color: YELLOW },
+  xhigh: { color: MAGENTA },
+  max: { color: RED, bold: true },
+}
+const effortLook = (effort: string) => EFFORT_LOOK[effort.toLowerCase()] ?? { color: BRIGHT_BLUE }
+
 const usageColor = (pct: number) => (pct >= 85 ? RED : pct >= 60 ? YELLOW : GREEN)
 
 // [icon, label, color]: plain single-width terminal characters.
@@ -237,14 +247,14 @@ async function buildLines($: EngineInterface, { bar: barStyle, fullPath }: Look)
     line1.push([
       { text: '👾 ' },
       { text: agent.model ? prettyModel(agent.model) : (d.model ?? '?'), color: BRIGHT_BLUE },
-      ...(effort ? [{ text: ` ${effort}`, color: BRIGHT_BLUE }] : []),
+      ...(effort ? [{ text: ' ' }, { text: effort, ...effortLook(effort) }] : []),
     ])
     line1.push([{ text: `↳ ${agent.name ?? agent.label}`, color: MAGENTA }])
   } else if (d.model)
     line1.push([
       { text: '👾 ' },
       { text: d.model, color: BRIGHT_BLUE, action: 'model' },
-      ...(d.effort ? [{ text: ' ' }, { text: d.effort, color: BRIGHT_BLUE, action: 'effort' }] : []),
+      ...(d.effort ? [{ text: ' ' }, { text: d.effort, ...effortLook(d.effort), action: 'effort' }] : []),
       ...(d.fast ? [{ text: ' ' }, { text: 'ϟ', color: YELLOW, bold: true, action: 'fast' }] : []),
     ])
   if (shown) line1.push([{ text: shown, color: GREEN, bold: true }])
