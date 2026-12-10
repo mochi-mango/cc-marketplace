@@ -25,6 +25,8 @@ export type GitInfo = {
   conflicts: number
   stashes: number
   branches: number
+  // A git operation stopped midway: "REBASE 3/7", "MERGE", "CHERRY-PICK"; null when none.
+  op: string | null
 }
 
 export type FileEntry = { path: string; code: string }
@@ -43,13 +45,17 @@ export type GitPaneData = {
   branches: { name: string; current: boolean; upstream: string; track: string }[]
   selected: string | null
   diff: string | null
-  commits: { hash: string; author: string; when: string; refs: string; subject: string }[]
+  // sig: git's %G? (G good, U good but untrusted, N none, E cannot check, B bad, X/Y expired, R revoked); '' not read yet
+  commits: { hash: string; author: string; when: string; refs: string; subject: string; sig: string }[]
   commit: string | null
   commitDiff: string | null
+  stashes: { ref: string; hash: string; when: string; subject: string }[]
+  stash: string | null
+  stashDiff: string | null
 }
 
 declare module 'claude-code' {
   interface PluginState {
-    'cc-hub': { data: SlData | null; effort: string | null; git: GitInfo | null; pane: GitPaneData | null; selected: string | null; remotesAt: number; branchesAt: number; paneShown: boolean; tab: 'status' | 'history'; commit: string | null }
+    'cc-hub': { data: SlData | null; effort: string | null; git: GitInfo | null; pane: GitPaneData | null; selected: string | null; remotesAt: number; branchesAt: number; paneShown: boolean; tab: 'status' | 'history' | 'stash'; commit: string | null; stash: string | null }
   }
 }

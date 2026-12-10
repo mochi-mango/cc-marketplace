@@ -7,10 +7,12 @@ const PANE_DATA = {
   branches: [{ name: 'main', current: true, upstream: 'origin/main', track: '[ahead 1]' }],
   selected: null, diff: null,
   commits: [
-    { hash: 'b3ea476', author: 'Me', when: '2 hours ago', refs: 'HEAD -> main', subject: 'chore: release 0.2.0' },
-    { hash: 'e1a9c15', author: 'Me', when: '3 hours ago', refs: 'origin/main', subject: 'feat: clickable pieces' },
+    { hash: 'b3ea476', author: 'Me', when: '2 hours ago', refs: 'HEAD -> main', subject: 'chore: release 0.2.0', sig: 'G' },
+    { hash: 'e1a9c15', author: 'Me', when: '3 hours ago', refs: 'origin/main', subject: 'feat: clickable pieces', sig: 'N' },
   ],
   commit: null, commitDiff: null,
+  stashes: [{ ref: 'stash@{0}', hash: 'f00dfeed', when: '5 minutes ago', subject: 'WIP on main: b3ea476 chore: release 0.2.0' }],
+  stash: null, stashDiff: null,
 }
 
 const PANE = {
@@ -60,5 +62,27 @@ test('the branch list moves a page of three at a time', async ($, on) => {
 
   await ui.press({ key: 'up:branches' })
   expect(await ui.find({ type: 'Text', text: /4-6/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('the history tab marks signed and unsigned commits', async ($, on) => {
+  on('state.get', (_, e, next) =>
+    e.plugin === 'cc-hub' && e.key === 'pane' ? { value: { value: PANE_DATA, version: 1 } } : next(e))
+  const ui = await $.ui.mount(PANE)
+  await ui.press({ key: 'tab:history' })
+  expect(await ui.find({ type: 'Text', text: /^✓ $/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^· $/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('the stash tab lists the stashes, with no drop or apply', async ($, on) => {
+  on('state.get', (_, e, next) =>
+    e.plugin === 'cc-hub' && e.key === 'pane' ? { value: { value: PANE_DATA, version: 1 } } : next(e))
+  const ui = await $.ui.mount(PANE)
+  expect(await ui.find({ type: 'Text', text: /Stash \(1\)/ })).toBeDefined()
+  await ui.press({ key: 'tab:stash' })
+  expect(await ui.find({ type: 'Text', text: /stash@\{0\}/ })).toBeDefined()
+  expect(await ui.find({ type: 'Button', key: 's:f00dfeed' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /drop|apply/i })).toBeUndefined()
   await ui.unmount()
 })

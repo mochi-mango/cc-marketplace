@@ -66,6 +66,18 @@
         "git-first",
         "status-first"
       ]
+    },
+    "guardConventional": {
+      "type": "boolean",
+      "title": "Commit guard: Conventional Commits",
+      "description": "After a commit Claude makes, check that its subject is a Conventional Commit (type(scope): description) and tell Claude to amend it when not",
+      "default": false
+    },
+    "guardTrailer": {
+      "type": "boolean",
+      "title": "Commit guard: co-author trailer",
+      "description": "After a commit Claude makes, check that a Co-Authored-By line is a trailer git and GitHub read: in the last paragraph, with no blank line after it",
+      "default": false
     }
   }
 }

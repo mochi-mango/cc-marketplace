@@ -30,6 +30,8 @@ let viewing: string | null = null
 // The git pane's tab, and the commit picked on its history tab.
 const tabAtom = atom({ plugin: 'cc-hub', key: 'tab' } as const, 'status')
 const commitAtom = atom({ plugin: 'cc-hub', key: 'commit' } as const, null)
+// The stash picked on the stash tab, by its commit (a ref like stash@{0} moves as stashes come).
+const stashAtom = atom({ plugin: 'cc-hub', key: 'stash' } as const, null)
 const PANE = 'cc-hub-git'
 const remotesAt = atom({ plugin: 'cc-hub', key: 'remotesAt' } as const, 0)
 const branchesAt = atom({ plugin: 'cc-hub', key: 'branchesAt' } as const, 0)
@@ -286,6 +288,9 @@ async function buildGitLine($: EngineInterface): Promise<Piece[] | null> {
     { text: `⎇ ${g.branch}`, color: c.branch, bold: true },
     // * : tracked changes not committed yet (untracked files alone don't count)
     ...(g.added + g.modified + g.deleted + g.conflicts > 0 ? [{ text: '*', color: c.untracked, bold: true }] : []),
+    // an operation stopped midway, and its conflicts
+    ...(g.op ? [sp, { text: g.op, color: c.deleted, bold: true }] : []),
+    ...(g.conflicts > 0 ? [sp, { text: `✕${g.conflicts}`, color: c.deleted, bold: true }] : []),
     sp,
     { text: `+${g.linesAdded}`, color: c.plus }, comma, { text: `-${g.linesRemoved}`, color: c.minus }, sp,
     { text: `+${g.added}`, color: c.added }, comma, { text: `~${g.modified}`, color: c.modified }, comma,
@@ -332,13 +337,43 @@ const sumNumstat = (out: string) => {
   return { plus, minus }
 }
 
-async function readGit(run: Run): Promise<GitInfo | null> {
+// A file's text, or null when it is missing.
+type ReadFile = (path: string) => Promise<string | null>
+
+// A git operation stopped midway, from the files it keeps in the git directory:
+// "REBASE 3/7", "AM 1/2", "MERGE", "CHERRY-PICK", "REVERT", "BISECT"; with a rebase,
+// the branch being rebased (HEAD is detached meanwhile).
+async function readOp(run: Run, readFile: ReadFile): Promise<{ op: string | null; head: string | null }> {
+  const dir = (await run(['git', 'rev-parse', '--absolute-git-dir'])).stdout.trim()
+  if (!dir) return { op: null, head: null }
+  const at = (f: string) => readFile(`${dir}/${f}`)
+  const step = async (d: string, n: string, of: string) => {
+    const [a, b] = await Promise.all([at(`${d}/${n}`), at(`${d}/${of}`)])
+    return a?.trim() && b?.trim() ? ` ${a.trim()}/${b.trim()}` : ''
+  }
+  const headName = async (d: string) => (await at(`${d}/head-name`))?.trim().replace(/^refs\/heads\//, '') || null
+  if ((await at('rebase-merge/end')) != null) {
+    return { op: `REBASE${await step('rebase-merge', 'msgnum', 'end')}`, head: await headName('rebase-merge') }
+  }
+  if ((await at('rebase-apply/last')) != null) {
+    const am = (await at('rebase-apply/applying')) != null
+    return { op: `${am ? 'AM' : 'REBASE'}${await step('rebase-apply', 'next', 'last')}`, head: am ? null : await headName('rebase-apply') }
+  }
+  for (const [file, op] of [['MERGE_HEAD', 'MERGE'], ['CHERRY_PICK_HEAD', 'CHERRY-PICK'], ['REVERT_HEAD', 'REVERT'], ['BISECT_LOG', 'BISECT']] as const) {
+    if ((await at(file)) != null) return { op, head: null }
+  }
+  return { op: null, head: null }
+}
+
+const noFile: ReadFile = async () => null
+
+async function readGit(run: Run, readFile: ReadFile = noFile): Promise<GitInfo | null> {
   const status = await run(['git', 'status', '--porcelain=v2', '--branch', '--untracked-files=all'])
   if (status.exitCode !== 0) return null
 
   const g: GitInfo = {
     branch: '', ahead: 0, behind: 0, linesAdded: 0, linesRemoved: 0,
-    added: 0, modified: 0, deleted: 0, untracked: 0, conflicts: 0, stashes: 0, branches: 0,
+    added: 0, modified: 0, deleted: 0, untracked: 0, conflicts: 0, stashes: 0, branches: 0, op: null,
   }
   let oid = ''
   let hasCommits = true
@@ -360,7 +395,9 @@ async function readGit(run: Run): Promise<GitInfo | null> {
       else g.modified++ // M, R, C, T
     }
   }
-  if (g.branch === '(detached)') g.branch = `⌀ ${oid.slice(0, 7)}`
+  const { op, head } = await readOp(run, readFile)
+  g.op = op
+  if (g.branch === '(detached)') g.branch = head ?? `⌀ ${oid.slice(0, 7)}`
 
   const [diff, cached, stash, heads] = await Promise.all([
     hasCommits ? run(['git', 'diff', 'HEAD', '--numstat']) : run(['git', 'diff', '--numstat']),
@@ -378,6 +415,10 @@ async function readGit(run: Run): Promise<GitInfo | null> {
   return g
 }
 
+// The first 4 KiB is all a state file needs (BISECT_LOG grows).
+const fileReader = ($: EngineInterface): ReadFile => path =>
+  $.fs.read(path, { length: 4096 }).then(t => String(t), () => null)
+
 const same = (x: GitInfo | null, y: GitInfo | null) => JSON.stringify(x) === JSON.stringify(y)
 
 let gitBusy = false
@@ -388,7 +429,7 @@ async function refreshGit($: EngineInterface) {
   try {
     const run: Run = argv =>
       $.process.run(argv, { timeoutMs: 10_000 }).catch(() => ({ exitCode: 1, stdout: '' }))
-    const g = await readGit(run)
+    const g = await readGit(run, fileReader($))
     if (!same(g, await read($, gitInfo))) await update($, gitInfo, () => g)
   } catch {
     // keep the last row
@@ -439,13 +480,28 @@ function statusPath(line: string, fixed: number): string {
   return was ? `${was} → ${now}` : (now ?? rest)
 }
 
-async function readPane(run: Run, selected: string | null, commit: string | null): Promise<GitPaneData | null> {
+// Each commit's signature check (%G?), kept: a check runs gpg or ssh-keygen once per
+// signed commit, so a commit is checked once, the first time the pane reads it.
+const sigCache = new Map<string, string>()
+
+async function readSigs(run: Run, hashes: string[]) {
+  const unread = hashes.filter(h => !sigCache.has(h))
+  if (!unread.length) return
+  const out = await run(['git', 'show', '-s', '--format=%H%x1f%G?', ...unread])
+  if (out.exitCode !== 0) return
+  for (const l of splitLines(out.stdout)) {
+    const [hash, sig] = l.split('\x1f')
+    if (hash) sigCache.set(hash, sig ?? '')
+  }
+}
+
+async function readPane(run: Run, selected: string | null, commit: string | null, stash: string | null = null): Promise<GitPaneData | null> {
   const status = await run(['git', 'status', '--porcelain=v2', '--branch', '--untracked-files=all'])
   if (status.exitCode !== 0) return null
   const d: GitPaneData = {
     branch: '', upstream: null, ahead: 0, behind: 0, remotes: [],
     staged: [], partial: [], unstaged: [], untracked: [], conflicts: [], branches: [],
-    selected, diff: null, commits: [], commit, commitDiff: null,
+    selected, diff: null, commits: [], commit, commitDiff: null, stashes: [], stash, stashDiff: null,
   }
   for (const l of splitLines(status.stdout)) {
     if (l.startsWith('# branch.head ')) d.branch = l.slice(14)
@@ -466,15 +522,31 @@ async function readPane(run: Run, selected: string | null, commit: string | null
     }
   }
 
-  const [remotes, heads, log] = await Promise.all([
+  const [remotes, heads, log, stashes] = await Promise.all([
     run(['git', 'remote', '-v']),
     run(['git', 'for-each-ref', '--format=%(HEAD)\t%(refname:short)\t%(upstream:short)\t%(upstream:track)', 'refs/heads']),
     // The current branch's history; fields split by the unit separator, as a subject may hold a tab.
-    run(['git', 'log', `-n${LOG_COMMITS}`, '--format=%h%x1f%an%x1f%ar%x1f%D%x1f%s', 'HEAD']),
+    run(['git', 'log', `-n${LOG_COMMITS}`, '--format=%H%x1f%h%x1f%an%x1f%ar%x1f%D%x1f%s', 'HEAD']),
+    run(['git', 'stash', 'list', '--format=%gd%x1f%H%x1f%cr%x1f%gs']),
   ])
+  const full: string[] = []
   for (const l of splitLines(log.stdout)) {
-    const [hash, author, when, refs, subject] = l.split('\x1f')
-    d.commits.push({ hash: hash ?? '', author: author ?? '', when: when ?? '', refs: refs ?? '', subject: subject ?? '' })
+    const [long, hash, author, when, refs, subject] = l.split('\x1f')
+    full.push(long ?? '')
+    d.commits.push({ hash: hash ?? '', author: author ?? '', when: when ?? '', refs: refs ?? '', subject: subject ?? '', sig: '' })
+  }
+  await readSigs(run, full.filter(Boolean))
+  d.commits.forEach((k, i) => (k.sig = sigCache.get(full[i] ?? '') ?? ''))
+
+  for (const l of splitLines(stashes.stdout)) {
+    const [ref, hash, when, subject] = l.split('\x1f')
+    d.stashes.push({ ref: ref ?? '', hash: hash ?? '', when: when ?? '', subject: subject ?? '' })
+  }
+  // The picked stash's files and patch, untracked files too; dropped meanwhile, unpicked.
+  if (stash) {
+    if (d.stashes.some(s => s.hash === stash)) {
+      d.stashDiff = (await run(['git', 'stash', 'show', '--stat', '--patch', '--include-untracked', stash])).stdout
+    } else d.stash = null
   }
   // The picked commit's message, files and patch; gone from the list, unpicked.
   if (commit) {
@@ -514,7 +586,7 @@ async function refreshPane($: EngineInterface) {
   if (!paneOpen || paneBusy) return
   paneBusy = true
   try {
-    const d = await readPane(gitRun($), await read($, selectedAtom), await read($, commitAtom))
+    const d = await readPane(gitRun($), await read($, selectedAtom), await read($, commitAtom), await read($, stashAtom))
     await update($, paneData, () => d)
   } catch {
     // keep the last view
@@ -563,8 +635,83 @@ async function pickCommit($: EngineInterface, hash: string) {
   await refreshPane($)
 }
 
-async function pickTab($: EngineInterface, tab: 'status' | 'history') {
+async function pickStash($: EngineInterface, hash: string) {
+  const cur = await read($, stashAtom)
+  await update($, stashAtom, () => (cur === hash ? null : hash))
+  await refreshPane($)
+}
+
+async function pickTab($: EngineInterface, tab: 'status' | 'history' | 'stash') {
   await update($, tabAtom, () => tab)
+}
+
+// ── commit guard ────────────────────────────────────────────────────────────
+// After a shell call that made a commit, its message is checked; what fails goes
+// to the model with its result (so it can amend) and to the person as a toast.
+
+const CONVENTIONAL = /^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([^()\r\n]+\))?!?: \S/
+// Commits git writes itself, and ones a later rebase folds in, keep their own subjects.
+const GIT_MADE = /^(Merge |Revert "|fixup! |squash! |amend! )/
+
+// A raw commit's message: what follows the header's first blank line.
+const rawMessage = (commit: string) => {
+  const at = commit.indexOf('\n\n')
+  return at < 0 ? '' : commit.slice(at + 2)
+}
+
+type Guard = { conventional: boolean; trailer: boolean }
+
+function checkMessage(raw: string, parsedCoAuthors: number, guard: Guard): string[] {
+  const problems: string[] = []
+  const subject = raw.split('\n')[0] ?? ''
+  if (guard.conventional && !GIT_MADE.test(subject) && !CONVENTIONAL.test(subject)) {
+    problems.push(`the subject "${subject}" is not a Conventional Commit (type(scope): description, types: feat, fix, docs, style, refactor, perf, test, build, ci, chore, revert)`)
+  }
+  if (guard.trailer) {
+    const written = raw.split('\n').filter(l => /^co-authored-by:/i.test(l.trim())).length
+    if (written > 0 && /\n\s*\n\s*$/.test(raw)) {
+      problems.push('the message ends with a blank line after the Co-Authored-By trailer, so GitHub drops the co-author')
+    } else if (written > parsedCoAuthors) {
+      problems.push('a Co-Authored-By line is not in the last paragraph of the message, so git and GitHub do not read it as a trailer')
+    }
+  }
+  return problems
+}
+
+const COMMIT_CALL = /\bgit\b[^\n;&|]*\bcommit\b/
+
+async function headOf(run: Run) {
+  const r = await run(['git', 'rev-parse', '-q', '--verify', 'HEAD'])
+  return r.exitCode === 0 ? r.stdout.trim() : ''
+}
+
+async function guardCommit(run: Run, before: string, guard: Guard): Promise<string[]> {
+  const after = await headOf(run)
+  if (!after || after === before) return []
+  const [raw, trailers] = await Promise.all([
+    run(['git', 'cat-file', 'commit', after]),
+    run(['git', 'log', '-1', '--format=%(trailers:key=Co-authored-by,valueonly,separator=%x1f)', after]),
+  ])
+  const parsed = trailers.stdout.trim() ? trailers.stdout.trim().split('\x1f').length : 0
+  return checkMessage(rawMessage(raw.stdout.replace(/\r\n/g, '\n')), parsed, guard)
+}
+
+type Answer = { deny?: unknown; isError?: unknown; context?: readonly string[] }
+
+// A shell call: run it; when it made a commit, check the message and tell the model what fails.
+async function guardCall<R extends Answer>($: EngineInterface, command: string, run: () => Promise<R>, guard: Guard): Promise<R> {
+  if (!COMMIT_CALL.test(command)) return run()
+  const git = gitRun($)
+  const before = await headOf(git)
+  const result = await run()
+  if (result.deny !== undefined || result.isError) return result
+  const problems = await guardCommit(git, before, guard).catch(() => [])
+  if (!problems.length) return result
+  void $.ui.toast(`cc-hub: commit message: ${problems.join('; ')}`)
+  return {
+    ...result,
+    context: [...(result.context ?? []), `cc-hub commit guard: the commit just made breaks the project's rules: ${problems.join('; ')}. Fix the message with git commit --amend.`],
+  }
 }
 
 // ── module ──────────────────────────────────────────────────────────────────
@@ -577,6 +724,13 @@ export const register: Register = (on, options) => {
   const showGit = options.git !== false
   const [full, empty] = BAR_STYLES[String(options.barStyle ?? 'slim')] ?? BAR_STYLES.slim!
   const look: Look = { bar: { cells: barCells, full, empty }, fullPath }
+  const guard: Guard = { conventional: options.guardConventional === true, trailer: options.guardTrailer === true }
+
+  // The commit guard: each check is off until turned on.
+  if (guard.conventional || guard.trailer) {
+    on('tool.call', { tool: 'Bash' }, ($, e, next) => guardCall($, e.command, () => next(e), guard))
+    on('tool.call', { tool: 'PowerShell' }, ($, e, next) => guardCall($, e.command, () => next(e), guard))
+  }
 
   on('session.start', async ($, e, next) => {
     await $.command.register({ name: 'git-panel', description: 'Open the git status pane: remotes, staged and unstaged files, branches, diffs' })
@@ -717,6 +871,12 @@ export const register: Register = (on, options) => {
 
     const clean = !d.staged.length && !d.partial.length && !d.unstaged.length && !d.untracked.length && !d.conflicts.length
     const tab = await read($, tabAtom)
+    const g = await read($, gitInfo)
+    const tabButton = (id: 'status' | 'history' | 'stash', label: string) => (
+      <Button key={`tab:${id}`} plain onPress={() => pickTab($, id)}>
+        <Text bold={tab === id} underline={tab === id} color={tab === id ? undefined : c.dim}>{label}</Text>
+      </Button>
+    )
 
     // The branch line and the tabs stay on both tabs.
     const header = (
@@ -728,18 +888,59 @@ export const register: Register = (on, options) => {
           <Text color={c.ahead}>↑{d.ahead}</Text>
           <Text color={c.dim}>,</Text>
           <Text color={c.behind}>↓{d.behind}</Text>
+          {g?.op ? <Text bold color={c.deleted}> {g.op}</Text> : null}
         </Text>
         <Box flexDirection="row" marginTop={1}>
-          <Button key="tab:status" plain onPress={() => pickTab($, 'status')}>
-            <Text bold={tab === 'status'} underline={tab === 'status'} color={tab === 'status' ? undefined : c.dim}>Status</Text>
-          </Button>
+          {tabButton('status', 'Status')}
           <Text color={c.dim}> │ </Text>
-          <Button key="tab:history" plain onPress={() => pickTab($, 'history')}>
-            <Text bold={tab === 'history'} underline={tab === 'history'} color={tab === 'history' ? undefined : c.dim}>History ({d.commits.length})</Text>
-          </Button>
+          {tabButton('history', `History (${d.commits.length})`)}
+          <Text color={c.dim}> │ </Text>
+          {tabButton('stash', `Stash (${d.stashes.length})`)}
         </Box>
       </>
     )
+
+    // Stash: the stashes, newest first, each picked shows its files and patch; nothing here drops or applies one.
+    if (tab === 'stash') {
+      return (
+        <Box flexDirection="column">
+          {header}
+          <Box flexDirection="column" overflowY="scroll" marginTop={1}>
+            {d.stashes.length === 0 ? <Text dimColor>No stashes.</Text> : null}
+            {d.stashes.map(s => (
+              <Button key={`s:${s.hash}`} plain onPress={() => pickStash($, s.hash)}>
+                <Text wrap="truncate">
+                  <Text color={c.branch}>{d.stash === s.hash ? '› ' : '  '}</Text>
+                  <Text color={c.stash}>{s.ref}</Text>
+                  <Text> {s.subject}</Text>
+                  <Text color={c.dim}> · {s.when}</Text>
+                </Text>
+              </Button>
+            ))}
+            {d.stash ? (
+              <Box flexDirection="column" marginTop={1}>
+                <Text bold>Stash {d.stashes.find(s => s.hash === d.stash)?.ref ?? d.stash.slice(0, 7)}</Text>
+                {d.stashDiff ? <Code source={d.stashDiff} format="diff" /> : <Text dimColor>Nothing to show.</Text>}
+              </Box>
+            ) : d.stashes.length ? (
+              <Box marginTop={1}><Text dimColor>Pick a stash to see its changes.</Text></Box>
+            ) : null}
+          </Box>
+        </Box>
+      )
+    }
+
+    // A commit's signature: ✓ good (G, U), ? signed but not checkable (E: no key or
+    // allowed signers), · none (N), ✗ bad, expired or revoked (B, X, Y, R).
+    const sigMark = (sig: string) => {
+      const [mark, color] =
+        sig === 'G' || sig === 'U' ? ['✓', c.added]
+        : sig === 'E' ? ['?', c.untracked]
+        : sig === 'N' ? ['·', c.dim]
+        : sig ? ['✗', c.deleted]
+        : [' ', c.dim]
+      return <Text color={color}>{mark} </Text>
+    }
 
     // History: the branch's commits, newest first; the ones not pushed yet (↑) in green.
     if (tab === 'history') {
@@ -747,12 +948,18 @@ export const register: Register = (on, options) => {
       return (
         <Box flexDirection="column">
           {header}
+          <Box marginTop={1}>
+            <Text color={c.dim}>
+              <Text color={c.added}>✓</Text> signed  <Text color={c.untracked}>?</Text> signed, not checked  <Text color={c.dim}>·</Text> unsigned  <Text color={c.deleted}>✗</Text> bad or expired
+            </Text>
+          </Box>
           <Box flexDirection="column" overflowY="scroll" marginTop={1}>
             {d.commits.length === 0 ? <Text dimColor>No commits yet.</Text> : null}
             {d.commits.map((k, i) => (
               <Button key={`c:${k.hash}`} plain onPress={() => pickCommit($, k.hash)}>
                 <Text wrap="truncate">
                   <Text color={c.branch}>{d.commit === k.hash ? '› ' : '  '}</Text>
+                  {sigMark(k.sig)}
                   <Text color={i < unpushed ? c.ahead : c.untracked}>{k.hash}</Text>
                   {k.refs ? <Text color={c.branch}> ({k.refs})</Text> : null}
                   <Text> {k.subject}</Text>
