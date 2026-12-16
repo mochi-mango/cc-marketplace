@@ -3,12 +3,12 @@
 A Claude Code marketplace with one plugin, **`cc-hub`**: the status line and the git row in one.
 
 ```
-⎇ main +120,-34 +1,~3,-2,?4 ↑1,↓0 ≡ 2 ⌥ 5
+⎇ main +1,~3,-2,?4 (+120,-34) ↑1,↓0 ≡ 2 ⌥ 5
 👾 Opus 5.5 high ϟ │ claude-statusline │ ◷ 1h 5m │ ► auto
 ctx ▰▰▰▰▱▱▱▱▱▱ 42% (84k/200k) │ 5h ▰▰▰▰▰▰▰▱▱▱ 67% (1h 30m) │ 7d ▰▰▰▰▰▰▰▰▰▱ 91% (2d 7h)
 ```
 
-- **Git row**: the current branch, with `*` (yellow) while tracked changes are not committed, lines added/removed (+ -), file counts (added +, modified ~, deleted -, untracked ?), commits ahead/behind (↑ ↓), stashes (≡) and local branches (⌥). A git operation stopped midway shows in red after the branch, with the conflicts left: `REBASE 3/7`, `AM 1/2`, `MERGE`, `CHERRY-PICK`, `REVERT` or `BISECT`, then `✕2`; during a rebase the row names the branch being rebased. It refreshes every 4 seconds and after every Bash, Edit or Write call, and is hidden outside a git repository.
+- **Git row**: the current branch, with `*` (yellow) while tracked changes are not committed, file counts (added +, modified ~, deleted -, untracked ?), lines added/removed in brackets (`(+120,-34)`), commits ahead/behind (↑ ↓), stashes (≡) and local branches (⌥). A git operation stopped midway shows in red after the branch, with the conflicts left: `REBASE 3/7`, `AM 1/2`, `MERGE`, `CHERRY-PICK`, `REVERT` or `BISECT`, then `✕2`; during a rebase the row names the branch being rebased. It refreshes every 4 seconds and after every Bash, Edit or Write call, and is hidden outside a git repository.
 - **Status line**: the model with its effort and a bolt `ϟ` in fast mode, the project folder, the session time, the permission mode with its icon (`○ manual`, `» accept edits`, `◇ plan`, `► auto`, `‼ bypass`); then the context window and the 5-hour and 7-day limits, green below 60%, yellow from 60% and red from 85%. A limit with no data yet shows `--`; rate limits come only with a Pro/Max subscription, after the first reply of the session. The effort shows once the first reply has come, or earlier when it is set in settings.
 
 Both are drawn by Claude Code itself from the session's figures, with no statusline command to run, and indented to line up with the prompt's text.
