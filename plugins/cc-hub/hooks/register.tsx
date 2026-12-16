@@ -1096,19 +1096,30 @@ export const register: Register = (on, options) => {
       if (!rows.length) return next(e)
       const { Box, Text, Button } = $.ui.resolve(e)
       const hint = await next(e)
+      const shown = await read($, paneShown)
+      // As above the prompt: the git row ends with the pane's show / hide button.
       return (
         <Box flexDirection="column">
           {rows.map(row => (
             <Box flexDirection="row" flexWrap="nowrap" height={1} overflow="hidden">
-              {segmentsOf(row.pieces).map(seg =>
-                seg.action ? (
-                  <Button key={seg.key} plain onPress={() => runAction($, seg.action!)}>
-                    {seg.pieces.map(p => <Text color={p.color} bold={p.bold}>{p.text}</Text>)}
+              <Box flexDirection="row" flexShrink={1} overflow="hidden">
+                {segmentsOf(row.pieces).map(seg =>
+                  seg.action ? (
+                    <Button key={seg.key} plain onPress={() => runAction($, seg.action!)}>
+                      {seg.pieces.map(p => <Text color={p.color} bold={p.bold}>{p.text}</Text>)}
+                    </Button>
+                  ) : (
+                    seg.pieces.map(p => <Text color={p.color} bold={p.bold} wrap="truncate">{p.text}</Text>)
+                  ),
+                )}
+              </Box>
+              {row.isGit ? (
+                <Box flexShrink={0} marginLeft={1}>
+                  <Button key="toggle-git-pane" plain onPress={() => togglePane($)}>
+                    <Text color={TERMINAL.dim}>{shown ? '[hide]' : '[show]'}</Text>
                   </Button>
-                ) : (
-                  seg.pieces.map(p => <Text color={p.color} bold={p.bold} wrap="truncate">{p.text}</Text>)
-                ),
-              )}
+                </Box>
+              ) : null}
             </Box>
           ))}
           {hint}

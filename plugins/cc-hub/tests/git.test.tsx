@@ -64,3 +64,28 @@ test('the commit guard is off by default', { options: { git: false } }, async ($
   const r = await $.tool.call({ tool: 'Bash', command: 'git commit -m "added stuff"' })
   expect(JSON.stringify(r)).not.toMatch(/commit guard/)
 })
+
+test('the git row under the prompt has the show button too', { options: { position: 'above', gitPosition: 'below' } }, async ($, on) => {
+  on('state.get', (_, e, next) => (e.plugin === 'cc-hub' && e.key === 'git' ? { value: { value: GIT, version: 1 } } : next(e)))
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+    return <Text>hint</Text>
+  })
+  const opened: string[] = []
+  on('ui.panes', () => ({ value: [] }) as never)
+  on('ui.open', (_, e) => {
+    opened.push(e.id)
+    return { value: { isPlaced: true } } as never
+  })
+  on('process.run', () => ({ value: { exitCode: 1, stdout: '', stderr: '' } }) as never)
+  const ui = await $.ui.mount({
+    plugin: 'cc-hub',
+    surface: 'terminal',
+    component: 'PromptHint',
+    props: { isDraft: false, isWorking: false, hint: 'hint' },
+  })
+  expect(await ui.find({ type: 'Text', text: '[show]' })).toBeDefined()
+  await ui.press({ key: 'toggle-git-pane' })
+  expect(opened).toEqual(['cc-hub-git'])
+  await ui.unmount()
+})
