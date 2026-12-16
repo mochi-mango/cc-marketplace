@@ -5,7 +5,7 @@ import type { FileEntry, GitInfo, GitPaneData, SlData } from '../types'
 
 // cc-hub: the status line and the git row in one plugin.
 //
-//   ⎇ main +0,~0,-0,?0 (+0,-0) ↑0,↓0 ≡ 0 ⌥ 0                   (above the prompt)
+//   ⎇ main ↑0,↓0 +0,~0,-0,?0 (+0,-0) ≡ 0 ⌥ 0                   (above the prompt)
 //   Opus 5.5 high ϟ │ claude-statusline │ 1h 5m │ ► auto
 //   ctx ▰▰▰▰▰▰▱▱▱▱▱▱▱▱▱ 42% (84k/200k) │ 5h ▰▰▰▰▰▰▰▰▰▰▱▱▱▱▱ 67% (1h 16m) │ 7d ...
 //
@@ -288,6 +288,8 @@ async function buildGitLine($: EngineInterface): Promise<Piece[] | null> {
     { text: `⎇ ${g.branch}`, color: c.branch, bold: true },
     // * : tracked changes not committed yet (untracked files alone don't count)
     ...(g.added + g.modified + g.deleted + g.conflicts > 0 ? [{ text: '*', color: c.untracked, bold: true }] : []),
+    // commits ahead and behind the upstream, right after the branch
+    sp, { text: `↑${g.ahead}`, color: c.ahead }, comma, { text: `↓${g.behind}`, color: c.behind },
     // an operation stopped midway, and its conflicts
     ...(g.op ? [sp, { text: g.op, color: c.deleted, bold: true }] : []),
     ...(g.conflicts > 0 ? [sp, { text: `✕${g.conflicts}`, color: c.deleted, bold: true }] : []),
@@ -297,7 +299,6 @@ async function buildGitLine($: EngineInterface): Promise<Piece[] | null> {
     // lines added and removed, in brackets after the file counts
     { text: '(', color: c.dim }, { text: `+${g.linesAdded}`, color: c.plus }, comma,
     { text: `-${g.linesRemoved}`, color: c.minus }, { text: ')', color: c.dim }, sp,
-    { text: `↑${g.ahead}`, color: c.ahead }, comma, { text: `↓${g.behind}`, color: c.behind }, sp,
     { text: `≡ ${g.stashes}`, color: c.stash }, sp,
     { text: `⌥ ${g.branches}`, color: c.branches },
   ]
