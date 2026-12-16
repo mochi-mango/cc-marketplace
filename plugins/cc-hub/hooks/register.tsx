@@ -633,22 +633,32 @@ async function scrollList($: EngineInterface, which: 'remotes' | 'branches', pag
   else await update($, branchesAt, move)
 }
 
-async function pickFile($: EngineInterface, path: string) {
-  const cur = await read($, selectedAtom)
-  await update($, selectedAtom, () => (cur === path ? null : path))
+// Each tab's list opens one entry's details in its place: a file's diff, a commit's,
+// a stash's. `null` goes back to the list; `step` moves to the entry before or after.
+type Detail = 'file' | 'commit' | 'stash'
+
+// The entries of each tab, in the order the list shows them.
+const filesInOrder = (d: GitPaneData) =>
+  [...d.conflicts, ...d.staged, ...d.partial, ...d.unstaged, ...d.untracked].map(f => f.path)
+
+const entriesOf = (d: GitPaneData, which: Detail): string[] =>
+  which === 'file' ? filesInOrder(d) : which === 'commit' ? d.commits.map(k => k.hash) : d.stashes.map(s => s.hash)
+
+async function pick($: EngineInterface, which: Detail, value: string | null) {
+  if (which === 'file') await update($, selectedAtom, () => value)
+  else if (which === 'commit') await update($, commitAtom, () => value)
+  else await update($, stashAtom, () => value)
   await refreshPane($)
 }
 
-async function pickCommit($: EngineInterface, hash: string) {
-  const cur = await read($, commitAtom)
-  await update($, commitAtom, () => (cur === hash ? null : hash))
-  await refreshPane($)
-}
-
-async function pickStash($: EngineInterface, hash: string) {
-  const cur = await read($, stashAtom)
-  await update($, stashAtom, () => (cur === hash ? null : hash))
-  await refreshPane($)
+async function step($: EngineInterface, which: Detail, by: number) {
+  const d = await read($, paneData)
+  if (!d) return
+  const list = entriesOf(d, which)
+  const cur = which === 'file' ? d.selected : which === 'commit' ? d.commit : d.stash
+  const at = cur ? list.indexOf(cur) : -1
+  const to = list[Math.min(list.length - 1, Math.max(0, at + by))]
+  if (at >= 0 && to && to !== cur) await pick($, which, to)
 }
 
 async function pickTab($: EngineInterface, tab: 'status' | 'history' | 'stash') {
@@ -874,9 +884,9 @@ export const register: Register = (on, options) => {
         <Box flexDirection="column" marginTop={1}>
           <Text bold color={color}>{title} ({files.length})</Text>
           {files.map(f => (
-            <Button key={`f:${title}:${f.path}`} plain onPress={() => pickFile($, f.path)}>
+            <Button key={`f:${title}:${f.path}`} plain onPress={() => pick($, 'file', f.path)}>
               <Text>
-                <Text color={c.branch}>{d.selected === f.path ? '› ' : '  '}</Text>
+                <Text>  </Text>
                 <Text color={color}>{icon}</Text> {f.path}
               </Text>
             </Button>
@@ -893,7 +903,7 @@ export const register: Register = (on, options) => {
       </Button>
     )
 
-    // The branch line and the tabs stay on both tabs.
+    // The branch line and the tabs stay on every tab, lists and details alike.
     const header = (
       <>
         <Text>
@@ -915,7 +925,45 @@ export const register: Register = (on, options) => {
       </>
     )
 
-    // Stash: the stashes, newest first, each picked shows its files and patch; nothing here drops or applies one.
+    // An entry's details in place of its tab's list: back to the list, the entries
+    // before and after it, then its title and patch, which scroll.
+    const detailView = (which: Detail, cur: string, newestFirst: boolean, title: string, body: string | null, empty: string) => {
+      const list = entriesOf(d, which)
+      const at = list.indexOf(cur)
+      const [before, after] = newestFirst ? ['newer', 'older'] : ['previous', 'next']
+      const first = at <= 0
+      const last = at >= list.length - 1
+      return (
+        <Box flexDirection="column">
+          {header}
+          <Box flexDirection="row" flexWrap="nowrap" marginTop={1}>
+            <Button key="back" plain onPress={() => pick($, which, null)}>
+              <Text bold color={c.branch}>← back</Text>
+            </Button>
+            <Text>   </Text>
+            <Button key="prev" plain onPress={() => step($, which, -1)}>
+              <Text color={first ? c.dim : undefined}>◀ {before}</Text>
+            </Button>
+            <Text>  </Text>
+            <Button key="next" plain onPress={() => step($, which, 1)}>
+              <Text color={last ? c.dim : undefined}>{after} ▶</Text>
+            </Button>
+            <Text color={c.dim}>   {at + 1}/{list.length}</Text>
+          </Box>
+          <Box flexDirection="column" overflowY="scroll" marginTop={1}>
+            <Text bold wrap="truncate">{title}</Text>
+            {body ? <Code source={body} format="diff" /> : <Text dimColor>{empty}</Text>}
+          </Box>
+        </Box>
+      )
+    }
+
+    // Stash: the stashes, newest first; one picked shows its files and patch in their
+    // place. Nothing here drops or applies one.
+    if (tab === 'stash' && d.stash) {
+      const s = d.stashes.find(x => x.hash === d.stash)
+      return detailView('stash', d.stash, true, `${s?.ref ?? d.stash.slice(0, 7)} ${s?.subject ?? ''}`, d.stashDiff, 'Nothing to show.')
+    }
     if (tab === 'stash') {
       return (
         <Box flexDirection="column">
@@ -923,21 +971,16 @@ export const register: Register = (on, options) => {
           <Box flexDirection="column" overflowY="scroll" marginTop={1}>
             {d.stashes.length === 0 ? <Text dimColor>No stashes.</Text> : null}
             {d.stashes.map(s => (
-              <Button key={`s:${s.hash}`} plain onPress={() => pickStash($, s.hash)}>
+              <Button key={`s:${s.hash}`} plain onPress={() => pick($, 'stash', s.hash)}>
                 <Text wrap="truncate">
-                  <Text color={c.branch}>{d.stash === s.hash ? '› ' : '  '}</Text>
+                  <Text>  </Text>
                   <Text color={c.stash}>{s.ref}</Text>
                   <Text> {s.subject}</Text>
                   <Text color={c.dim}> · {s.when}</Text>
                 </Text>
               </Button>
             ))}
-            {d.stash ? (
-              <Box flexDirection="column" marginTop={1}>
-                <Text bold>Stash {d.stashes.find(s => s.hash === d.stash)?.ref ?? d.stash.slice(0, 7)}</Text>
-                {d.stashDiff ? <Code source={d.stashDiff} format="diff" /> : <Text dimColor>Nothing to show.</Text>}
-              </Box>
-            ) : d.stashes.length ? (
+            {d.stashes.length ? (
               <Box marginTop={1}><Text dimColor>Pick a stash to see its changes.</Text></Box>
             ) : null}
           </Box>
@@ -958,6 +1001,11 @@ export const register: Register = (on, options) => {
     }
 
     // History: the branch's commits, newest first; the ones not pushed yet (↑) in green.
+    // One picked shows its message, files and patch in their place.
+    if (tab === 'history' && d.commit) {
+      const k = d.commits.find(x => x.hash === d.commit)
+      return detailView('commit', d.commit, true, `${d.commit} ${k?.subject ?? ''}`, d.commitDiff, 'Nothing to show.')
+    }
     if (tab === 'history') {
       const unpushed = d.upstream ? d.ahead : 0
       return (
@@ -971,9 +1019,9 @@ export const register: Register = (on, options) => {
           <Box flexDirection="column" overflowY="scroll" marginTop={1}>
             {d.commits.length === 0 ? <Text dimColor>No commits yet.</Text> : null}
             {d.commits.map((k, i) => (
-              <Button key={`c:${k.hash}`} plain onPress={() => pickCommit($, k.hash)}>
+              <Button key={`c:${k.hash}`} plain onPress={() => pick($, 'commit', k.hash)}>
                 <Text wrap="truncate">
-                  <Text color={c.branch}>{d.commit === k.hash ? '› ' : '  '}</Text>
+                  <Text>  </Text>
                   {sigMark(k.sig)}
                   <Text color={i < unpushed ? c.ahead : c.untracked}>{k.hash}</Text>
                   {k.refs ? <Text color={c.branch}> ({k.refs})</Text> : null}
@@ -982,18 +1030,16 @@ export const register: Register = (on, options) => {
                 </Text>
               </Button>
             ))}
-            {d.commit ? (
-              <Box flexDirection="column" marginTop={1}>
-                <Text bold>Commit {d.commit}</Text>
-                {d.commitDiff ? <Code source={d.commitDiff} format="diff" /> : <Text dimColor>Nothing to show.</Text>}
-              </Box>
-            ) : d.commits.length ? (
+            {d.commits.length ? (
               <Box marginTop={1}><Text dimColor>Pick a commit to see its changes.</Text></Box>
             ) : null}
           </Box>
         </Box>
       )
     }
+
+    // Status: a file picked shows its diff in place of the lists.
+    if (d.selected) return detailView('file', d.selected, false, d.selected, d.diff, 'No changes to show.')
 
     return (
       <Box flexDirection="column">
@@ -1033,12 +1079,7 @@ export const register: Register = (on, options) => {
           {section('Not staged', '○', c.modified, d.unstaged)}
           {section('Untracked', '○', c.untracked, d.untracked)}
 
-          {d.selected ? (
-            <Box flexDirection="column" marginTop={1}>
-              <Text bold>Diff: {d.selected}</Text>
-              {d.diff ? <Code source={d.diff} format="diff" /> : <Text dimColor>No changes to show.</Text>}
-            </Box>
-          ) : clean ? null : (
+          {clean ? null : (
             <Box marginTop={1}><Text dimColor>Pick a file to see its diff.</Text></Box>
           )}
         </Box>

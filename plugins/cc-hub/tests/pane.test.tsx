@@ -86,3 +86,25 @@ test('the stash tab lists the stashes, with no drop or apply', async ($, on) => 
   expect(await ui.find({ type: 'Text', text: /drop|apply/i })).toBeUndefined()
   await ui.unmount()
 })
+
+test('a picked commit shows in place of the list, with back and its neighbours', async ($, on) => {
+  const picked = { ...PANE_DATA, commit: 'b3ea476', commitDiff: 'diff --git a/x b/x\n+one\n' }
+  on('state.get', (_, e, next) =>
+    e.plugin === 'cc-hub' && e.key === 'pane' ? { value: { value: picked, version: 1 } }
+    : e.plugin === 'cc-hub' && e.key === 'tab' ? { value: { value: 'history', version: 1 } }
+    : next(e))
+  const set: unknown[] = []
+  on('state.set', (_, e, next) => {
+    if (e.plugin === 'cc-hub' && e.key === 'commit') set.push(e.value)
+    return next(e)
+  })
+  const ui = await $.ui.mount(PANE)
+  expect(await ui.find({ type: 'Text', text: /^b3ea476 chore: release 0\.2\.0$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /1\/2/ })).toBeDefined()
+  expect(await ui.find({ type: 'Button', key: 'c:e1a9c15' })).toBeUndefined()
+  await ui.press({ key: 'prev' })
+  await ui.press({ key: 'next' })
+  await ui.press({ key: 'back' })
+  expect(set).toEqual(['e1a9c15', null])
+  await ui.unmount()
+})

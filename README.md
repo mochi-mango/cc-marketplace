@@ -33,11 +33,13 @@ A command run while Claude is answering waits for the answer to end.
 
 - the remotes and the local branches (upstream and ahead/behind), three rows each, with ▲ ▼ to move through longer lists;
 - the files by state: `●` staged, `◐` partly staged, `○` not staged or untracked, `✕` conflict (the legend is in the pane);
-- the diff of the file you pick (press it again to hide it). The files and the diff scroll; the header stays put.
+- press a file to see its diff. The files scroll; the header stays put.
 
-**History**: the current branch's last 100 commits, newest first, the ones not pushed yet in green. Each has its signature mark: `✓` signed and verified, `?` signed but not checkable here (no key, or no `gpg.ssh.allowedSignersFile` for SSH signatures), `·` unsigned, `✗` bad, expired or revoked. Pick a commit to see its message, files and patch.
+**History**: the current branch's last 100 commits, newest first, the ones not pushed yet in green. Each has its signature mark: `✓` signed and verified, `?` signed but not checkable here (no key, or no `gpg.ssh.allowedSignersFile` for SSH signatures), `·` unsigned, `✗` bad, expired or revoked. Press a commit to see its message, files and patch.
 
-**Stash**: the stashes, newest first; pick one to see its files and patch, untracked files included. The pane only shows them: it neither applies nor drops one.
+**Stash**: the stashes, newest first; press one to see its files and patch, untracked files included. The pane only shows them: it neither applies nor drops one.
+
+What you press opens in place of its tab's list, under the branch line and the tabs: `← back` returns to the list, `◀` and `▶` move to the entry before or after it (newer and older on History and Stash, previous and next file on Status), and `3/100` says where you are. Each tab keeps its own: switching tabs and back finds it still open.
 
 It refreshes every 4 seconds while open (`paneRefresh`) and after every Bash, Edit or Write call.
 
