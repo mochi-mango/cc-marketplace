@@ -67,6 +67,24 @@
         "status-first"
       ]
     },
+    "refresh": {
+      "type": "number",
+      "title": "Status line refresh",
+      "description": "Seconds between reads of the status line (1-600); it also refreshes after each reply and tool call",
+      "default": 5
+    },
+    "gitRefresh": {
+      "type": "number",
+      "title": "Git row refresh",
+      "description": "Seconds between reads of the git row (1-600); it also refreshes after each Bash, Edit or Write call",
+      "default": 4
+    },
+    "paneRefresh": {
+      "type": "number",
+      "title": "Git pane refresh",
+      "description": "Seconds between reads of the git pane while it is open (1-600); it also refreshes after each Bash, Edit or Write call",
+      "default": 4
+    },
     "guardConventional": {
       "type": "boolean",
       "title": "Commit guard: Conventional Commits",

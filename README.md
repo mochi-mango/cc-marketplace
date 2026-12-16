@@ -8,7 +8,7 @@ A Claude Code marketplace with one plugin, **`cc-hub`**: the status line and the
 ctx ▰▰▰▰▱▱▱▱▱▱ 42% (84k/200k) │ 5h ▰▰▰▰▰▰▰▱▱▱ 67% (1h 30m) │ 7d ▰▰▰▰▰▰▰▰▰▱ 91% (2d 7h)
 ```
 
-- **Git row**: the current branch, with `*` (yellow) while tracked changes are not committed, commits ahead/behind (↑ ↓), file counts (added +, modified ~, deleted -, untracked ?), lines added/removed in brackets (`(+120,-34)`), stashes (≡) and local branches (⌥). A git operation stopped midway shows in red after the branch, with the conflicts left: `REBASE 3/7`, `AM 1/2`, `MERGE`, `CHERRY-PICK`, `REVERT` or `BISECT`, then `✕2`; during a rebase the row names the branch being rebased. It refreshes every 4 seconds and after every Bash, Edit or Write call, and is hidden outside a git repository.
+- **Git row**: the current branch, with `*` (yellow) while tracked changes are not committed, commits ahead/behind (↑ ↓), file counts (added +, modified ~, deleted -, untracked ?), lines added/removed in brackets (`(+120,-34)`), stashes (≡) and local branches (⌥). A git operation stopped midway shows in red after the branch, with the conflicts left: `REBASE 3/7`, `AM 1/2`, `MERGE`, `CHERRY-PICK`, `REVERT` or `BISECT`, then `✕2`; during a rebase the row names the branch being rebased. It refreshes every 4 seconds (`gitRefresh`) and after every Bash, Edit or Write call, and is hidden outside a git repository.
 - **Status line**: the model with its effort and a bolt `ϟ` in fast mode, the project folder, the session time, the permission mode with its icon (`○ manual`, `» accept edits`, `◇ plan`, `► auto`, `‼ bypass`); then the context window and the 5-hour and 7-day limits, green below 60%, yellow from 60% and red from 85%. A limit with no data yet shows `--`; rate limits come only with a Pro/Max subscription, after the first reply of the session. The effort shows once the first reply has come, or earlier when it is set in settings.
 
 Both are drawn by Claude Code itself from the session's figures, with no statusline command to run, and indented to line up with the prompt's text.
@@ -39,7 +39,7 @@ A command run while Claude is answering waits for the answer to end.
 
 **Stash**: the stashes, newest first; pick one to see its files and patch, untracked files included. The pane only shows them: it neither applies nor drops one.
 
-It refreshes every 4 seconds while open and after every Bash, Edit or Write call.
+It refreshes every 4 seconds while open (`paneRefresh`) and after every Bash, Edit or Write call.
 
 ## Install
 
@@ -55,6 +55,7 @@ In `/config`:
 - `position`: where the status line draws: `below` (the default) under the prompt, above its hint line; or `above` the prompt.
 - `gitPosition`: where the git row draws: `above` (the default) or `below`.
 - `order`: when both share a place, `git-first` (the default) or `status-first`.
+- `refresh`, `gitRefresh`, `paneRefresh`: seconds between reads of the status line (5 by default), the git row (4) and the git pane while open (4), from 1 to 600. Each also refreshes after replies and tool calls.
 - `bar`: the bar width, 15 by default (`0` hides the bars).
 - `barStyle`: `slim` (`▰▱`, the default), `block` (`█░`, full-height cells, the easiest to read) or `ascii` (`#-`, for any font).
 - `fullPath`: the whole project path instead of the folder name.

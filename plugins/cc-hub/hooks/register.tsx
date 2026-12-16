@@ -13,9 +13,16 @@ import type { FileEntry, GitInfo, GitPaneData, SlData } from '../types'
 // above it, under the git row. Terminal colors are ansi256 0-15, so the
 // terminal's theme decides them.
 
-const REFRESH_MS = 5000
+// Default refresh periods, in seconds; the options refresh, gitRefresh and paneRefresh change them.
+const REFRESH_S = 5
 const DEBOUNCE_MS = 250
-const GIT_REFRESH_MS = 4000
+const GIT_REFRESH_S = 4
+const PANE_REFRESH_S = 4
+// An option's period in ms: 1 to 600 seconds, the default when unset or not a number.
+const periodMs = (value: unknown, fallback: number) => {
+  const n = Number(value ?? fallback)
+  return Math.round(Math.min(600, Math.max(1, Number.isFinite(n) ? n : fallback)) * 1000)
+}
 
 const data = atom({ plugin: 'cc-hub', key: 'data' } as const, null)
 // The effort the last main-loop request carried; null before the first.
@@ -725,6 +732,11 @@ export const register: Register = (on, options) => {
   const barCells = Math.max(0, Math.floor(Number(options.bar ?? 15) || 0))
   const fullPath = options.fullPath === true
   const showGit = options.git !== false
+  const periods = {
+    status: periodMs(options.refresh, REFRESH_S),
+    git: periodMs(options.gitRefresh, GIT_REFRESH_S),
+    pane: periodMs(options.paneRefresh, PANE_REFRESH_S),
+  }
   const [full, empty] = BAR_STYLES[String(options.barStyle ?? 'slim')] ?? BAR_STYLES.slim!
   const look: Look = { bar: { cells: barCells, full, empty }, fullPath }
   const guard: Guard = { conventional: options.guardConventional === true, trailer: options.guardTrailer === true }
@@ -739,13 +751,13 @@ export const register: Register = (on, options) => {
     await $.command.register({ name: 'git-panel', description: 'Open the git status pane: remotes, staged and unstaged files, branches, diffs' })
 
     void refresh($)
-    $.clock.every(REFRESH_MS, () => refresh($))
+    $.clock.every(periods.status, () => refresh($))
     if (showGit) {
       void refreshGit($)
-      $.clock.every(GIT_REFRESH_MS, () => refreshGit($))
+      $.clock.every(periods.git, () => refreshGit($))
     }
     // The pane reads only while open.
-    $.clock.every(GIT_REFRESH_MS, () => refreshPane($))
+    $.clock.every(periods.pane, () => refreshPane($))
     return next(e)
   })
 
