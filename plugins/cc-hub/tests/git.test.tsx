@@ -3,10 +3,10 @@ import { expect, test } from 'claude-code/testing'
 const GIT = {
   branch: 'main', ahead: 0, behind: 0, linesAdded: 3, linesRemoved: 1,
   added: 0, modified: 1, deleted: 0, untracked: 0, conflicts: 2, stashes: 0, branches: 1,
-  op: 'REBASE 3/7',
+  op: 'REBASE 3/7', worktree: 'wt-demo',
 }
 
-test('the git row shows an operation stopped midway and its conflicts', { options: { position: 'above', gitPosition: 'below' } }, async ($, on) => {
+test('the git row shows its worktree, an operation stopped midway and its conflicts', { options: { position: 'above', gitPosition: 'below' } }, async ($, on) => {
   on('state.get', (_, e, next) => (e.plugin === 'cc-hub' && e.key === 'git' ? { value: { value: GIT, version: 1 } } : next(e)))
   on('ui.render', ($, e) => {
     const { Text } = $.ui.resolve(e)
@@ -20,6 +20,7 @@ test('the git row shows an operation stopped midway and its conflicts', { option
   })
   expect(await ui.find({ type: 'Text', text: /^REBASE 3\/7$/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /^✕2$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^⧉ wt-demo$/ })).toBeDefined()
   await ui.unmount()
 })
 

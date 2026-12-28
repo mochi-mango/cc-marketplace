@@ -297,6 +297,8 @@ async function buildGitLine($: EngineInterface): Promise<Piece[] | null> {
     ...(g.added + g.modified + g.deleted + g.conflicts > 0 ? [{ text: '*', color: c.untracked, bold: true }] : []),
     // commits ahead and behind the upstream, right after the branch
     sp, { text: `↑${g.ahead}`, color: c.ahead }, comma, { text: `↓${g.behind}`, color: c.behind },
+    // a linked worktree, by its name
+    ...(g.worktree ? [sp, { text: `⧉ ${g.worktree}`, color: c.worktree, bold: true }] : []),
     // an operation stopped midway, and its conflicts
     ...(g.op ? [sp, { text: g.op, color: c.deleted, bold: true }] : []),
     ...(g.conflicts > 0 ? [sp, { text: `✕${g.conflicts}`, color: c.deleted, bold: true }] : []),
@@ -315,16 +317,16 @@ async function buildGitLine($: EngineInterface): Promise<Piece[] | null> {
 type GitColors = {
   branch: string; branches: string; plus: string; added: string; ahead: string
   modified: string; stash: string; partial: string; minus: string; deleted: string
-  untracked: string; behind: string; dim: string
+  untracked: string; behind: string; dim: string; worktree: string
 }
 
 // purple: branch, branches, partly staged · green: added, push (↑) · blue: modified, stash
-// red: deleted · yellow: untracked, pull (↓)
+// red: deleted · yellow: untracked, pull (↓) · cyan: worktree
 // The terminal's own 16 colors: the terminal theme decides the shades.
 const TERMINAL: GitColors = {
   branch: 'ansi256(5)', branches: 'ansi256(5)', plus: 'ansi256(2)', added: 'ansi256(2)', ahead: 'ansi256(2)',
   modified: 'ansi256(4)', stash: 'ansi256(4)', partial: 'ansi256(5)', minus: 'ansi256(1)', deleted: 'ansi256(1)',
-  untracked: 'ansi256(3)', behind: 'ansi256(3)', dim: 'ansi256(8)',
+  untracked: 'ansi256(3)', behind: 'ansi256(3)', dim: 'ansi256(8)', worktree: 'ansi256(6)',
 }
 
 
@@ -353,8 +355,8 @@ type ReadFile = (path: string) => Promise<string | null>
 // A git operation stopped midway, from the files it keeps in the git directory:
 // "REBASE 3/7", "AM 1/2", "MERGE", "CHERRY-PICK", "REVERT", "BISECT"; with a rebase,
 // the branch being rebased (HEAD is detached meanwhile).
-async function readOp(run: Run, readFile: ReadFile): Promise<{ op: string | null; head: string | null }> {
-  const dir = (await run(['git', 'rev-parse', '--absolute-git-dir'])).stdout.trim()
+type OpState = { op: string | null; head: string | null }
+async function readOp(dir: string, readFile: ReadFile): Promise<OpState> {
   if (!dir) return { op: null, head: null }
   const at = (f: string) => readFile(`${dir}/${f}`)
   const step = async (d: string, n: string, of: string) => {
@@ -383,7 +385,7 @@ async function readGit(run: Run, readFile: ReadFile = noFile): Promise<GitInfo |
 
   const g: GitInfo = {
     branch: '', ahead: 0, behind: 0, linesAdded: 0, linesRemoved: 0,
-    added: 0, modified: 0, deleted: 0, untracked: 0, conflicts: 0, stashes: 0, branches: 0, op: null,
+    added: 0, modified: 0, deleted: 0, untracked: 0, conflicts: 0, stashes: 0, branches: 0, op: null, worktree: null,
   }
   let oid = ''
   let hasCommits = true
@@ -405,7 +407,11 @@ async function readGit(run: Run, readFile: ReadFile = noFile): Promise<GitInfo |
       else g.modified++ // M, R, C, T
     }
   }
-  const { op, head } = await readOp(run, readFile)
+  // a linked worktree keeps its own git directory, <common>/worktrees/<name>,
+  // and its own rebase or merge state there
+  const dir = (await run(['git', 'rev-parse', '--absolute-git-dir'])).stdout.trim()
+  g.worktree = /[\\/]worktrees[\\/]([^\\/]+)$/.exec(dir)?.[1] ?? null
+  const { op, head } = await readOp(dir, readFile)
   g.op = op
   if (g.branch === '(detached)') g.branch = head ?? `⌀ ${oid.slice(0, 7)}`
 

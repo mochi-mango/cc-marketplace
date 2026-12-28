@@ -27,6 +27,8 @@ export type GitInfo = {
   branches: number
   // A git operation stopped midway: "REBASE 3/7", "MERGE", "CHERRY-PICK"; null when none.
   op: string | null
+  /** The linked worktree's name, or null in the main working tree. */
+  worktree: string | null
 }
 
 export type FileEntry = { path: string; code: string }
